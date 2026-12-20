@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import som
-from .classificacao import dois_dedos, gesto_app, palma_pelos_dedos
+from .classificacao import dois_dedos, gesto_app, hang_loose, palma_pelos_dedos
 from .detector import Mao
 from .midia import ACOES, ACOES_VOLUME, ControleMidia
 from .mouse import ControleMouse
@@ -26,6 +26,7 @@ GESTOS_MIDIA = {
 NOMES_GESTOS_MIDIA = {
     "punho": "Punho", "joinha_cima": "Joinha para cima", "joinha_baixo": "Joinha para baixo",
     "v": "V", "eu_te_amo": "Eu te amo",
+    "hang_loose": "Hang loose (polegar + mínimo)", "deslizar": "Palma deslizando para o lado",
 }
 
 
@@ -61,7 +62,7 @@ class Motor:
         self.cfg = cfg
         self.modo = "inativo"
         self.mouse = ControleMouse(cfg)
-        self.midia = ControleMidia(cfg["passo_volume"])
+        self.midia = ControleMidia(cfg["passo_volume"], cfg["programa"])
         self._chave: str | None = None
         self._desde = 0.0
         self._ultima_mao = 0.0
@@ -78,6 +79,7 @@ class Motor:
         self._fino: tuple[float, float] | None = None  # (y inicial, volume inicial)
         self._fino_desde: float | None = None
         self._ultima_acao_midia = ""
+        self._trilha: list[tuple[float, float]] = []  # (t, x) da palma, para o deslizar
 
     @property
     def fps_alvo(self) -> int:
@@ -86,6 +88,7 @@ class Motor:
     def aplicar_config(self):
         self.mouse.aplicar_config()
         self.midia.passo_volume = self.cfg["passo_volume"]
+        self.midia.programa = self.cfg["programa"]
 
     # --- trocas de modo ---------------------------------------------------
     def _som(self, nome):
@@ -204,9 +207,16 @@ class Motor:
 
         if chave == "palma":
             self._renovar(t)
+            deslizou = self._deslizar(mao, t)
+            if deslizou:
+                return self._tempo_midia(t, "Palma deslizando", deslizou)
+        else:
+            self._trilha = []
 
         # Gestos de comando: confiança mínima, estáveis por 0,4 s, 1 s entre comandos
         nome = GESTOS_MIDIA.get(mao.gesto) if mao.confianca >= c["confianca_midia"] else None
+        if nome in (None, "eu_te_amo") and hang_loose(mao):
+            nome = "hang_loose"
         if nome is None and self._m_nome and t - self._m_visto < 0.12:
             nome = self._m_nome  # tolera um quadro ruim
         if nome != self._m_nome:
@@ -229,6 +239,21 @@ class Motor:
             if acao != "nenhuma":
                 return self._tempo_midia(t, gesto_txt, f"{ACOES[acao]}...")
         return self._tempo_midia(t, rotulo, self._ultima_acao_midia)
+
+    def _deslizar(self, mao: Mao, t: float) -> str | None:
+        """Palma aberta andando de lado rápido: dispara a ação "deslizar"."""
+        c = self.cfg
+        x = mao.pontos[9][0]
+        self._trilha = [(ti, xi) for ti, xi in self._trilha if t - ti <= c["deslizar_tempo_s"]] + [(t, x)]
+        if abs(x - self._trilha[0][1]) < c["deslizar_distancia"]:
+            return None
+        self._trilha = []
+        acao = c["acoes_midia"].get("deslizar", "nenhuma")
+        if acao == "nenhuma" or t - self._ultimo_cmd < c["intervalo_midia_s"]:
+            return None
+        self._ultimo_cmd = t
+        self._ultima_acao_midia = self.midia.executar(acao)
+        return self._ultima_acao_midia
 
     # --- Mouse --------------------------------------------------------------
     def _passo_mouse(self, mao: Mao, t: float, rotulo: str, chave: str | None, segurado: float) -> Status:

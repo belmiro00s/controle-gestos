@@ -1,6 +1,7 @@
 """Comandos de mídia (teclas multimídia) e volume do Windows (pycaw)."""
 from __future__ import annotations
 
+import os
 import threading
 
 import comtypes
@@ -14,7 +15,9 @@ ACOES = {
     "parar": "Parar",
     "volume_mais": "Volume +",
     "volume_menos": "Volume −",
-    "mudo": "Mudo",
+    "mudo": "Mudo / som ligado",
+    "trocar_janela": "Trocar de janela (Alt+Tab)",
+    "abrir_programa": "Abrir programa",
     "nenhuma": "Nenhuma",
 }
 ACOES_VOLUME = {"volume_mais", "volume_menos"}
@@ -27,9 +30,10 @@ _TECLAS = {
 
 
 class ControleMidia:
-    def __init__(self, passo_volume: float = 0.04):
+    def __init__(self, passo_volume: float = 0.04, programa: str = ""):
         self.teclado = Controller()
         self.passo_volume = passo_volume
+        self.programa = programa
         self._com = threading.local()
 
     def _endpoint(self):
@@ -72,4 +76,16 @@ class ControleMidia:
                 return "Mudo" if ep.GetMute() else "Som ligado"
             except Exception:
                 return "Mudo"
+        if acao == "trocar_janela":
+            with self.teclado.pressed(Key.alt):
+                self.teclado.tap(Key.tab)
+            return "Trocou de janela"
+        if acao == "abrir_programa":
+            if not self.programa:
+                return "Escolha o programa em Configurações"
+            try:
+                os.startfile(self.programa)
+                return "Abrindo " + os.path.splitext(os.path.basename(self.programa.rstrip("\\/")))[0]
+            except OSError:
+                return "Não consegui abrir o programa"
         return ""

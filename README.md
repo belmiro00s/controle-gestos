@@ -39,7 +39,9 @@ Isso grava a entrada `ControleGestos` em `HKCU\Software\Microsoft\Windows\Curren
 | 👎 Joinha para baixo | Volume − (segure para continuar descendo) |
 | ✌️ V | Próxima faixa |
 | 🤏 Pinça, subindo ou descendo a mão | Ajuste fino do volume |
-| 🤟 "Eu te amo" | Sem ação (dá para escolher uma nas Configurações) |
+| 🤟 "Eu te amo" (polegar, indicador e mínimo) | Mudo / som ligado |
+| 🤙 Hang loose (só polegar e mínimo) | Abre o programa escolhido em Configurações → Gestos de mídia |
+| ✋ Palma deslizando rápido para o lado | Troca de janela (Alt+Tab) |
 
 Os gestos valem com confiança mínima de 70%, depois de 0,4 s parados, e há 1 s
 de intervalo entre comandos. O volume não espera esse intervalo.

@@ -6,7 +6,7 @@ import os
 import sys
 import tkinter as tk
 import winreg
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from . import config
 from .calibracao import DURACAO
@@ -103,6 +103,18 @@ class JanelaConfig:
             ttk.Combobox(grade, textvariable=var, values=nomes_acoes, state="readonly", width=18) \
                 .grid(row=i, column=1, sticky="w", pady=3)
             self.vars_acoes[chave] = var
+        prog = ttk.Frame(gestos)
+        prog.pack(anchor="w", fill="x", pady=(0, 8))
+        ttk.Label(prog, text="Programa a abrir").pack(side="left")
+        v_prog = self.vars["programa"] = tk.StringVar(value=cfg.get("programa", ""))
+        ttk.Entry(prog, textvariable=v_prog, width=34).pack(side="left", padx=8)
+
+        def procurar():
+            caminho = filedialog.askopenfilename(parent=self.win, title="Escolha o programa",
+                                                 filetypes=[("Programas e atalhos", "*.exe *.lnk"), ("Todos", "*.*")])
+            if caminho:
+                v_prog.set(os.path.normpath(caminho))
+        ttk.Button(prog, text="Procurar...", command=procurar).pack(side="left")
         ttk.Label(gestos, text="Pinça: ajuste fino do volume (fixo).  Palma: ativa/renova o modo Mídia.",
                   foreground="#666").pack(anchor="w", pady=(0, 6))
         self._escala(gestos, "Duração do modo Mídia (s)", "duracao_midia_s", 3, 15, 1)

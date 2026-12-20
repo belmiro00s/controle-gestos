@@ -34,6 +34,19 @@ def palma_pelos_dedos(mao: Mao) -> bool:
     return esticados and polegar_aberto and mao.pinca_indicador > 0.6
 
 
+def hang_loose(mao: Mao) -> bool:
+    """Polegar e mínimo esticados, indicador, médio e anelar dobrados."""
+    if mao.gesto not in ("None", "ILoveYou"):
+        return False
+    p, t = mao.pontos, mao.tamanho
+
+    def dist(a, b):
+        return math.hypot((p[a][0] - p[b][0]) * ASPECTO, p[a][1] - p[b][1]) / t
+
+    dobrados = dist(0, 8) < 1.25 and dist(0, 12) < 1.25 and dist(0, 16) < 1.25
+    return dobrados and dist(0, 20) > 1.3 and dist(4, 5) > 0.7
+
+
 def gesto_app(mao: Mao | None) -> str:
     if mao is None:
         return "Sem mão"
@@ -46,4 +59,6 @@ def gesto_app(mao: Mao | None) -> str:
         return "Dois dedos (rolagem)" if mao.gesto != "Victory" else "V / dois dedos"
     if d["indicador"] and not d["medio"] and not d["anelar"] and not d["minimo"]:
         return "Indicador levantado"
+    if hang_loose(mao):
+        return "Hang loose (polegar + mínimo)"
     return mao.nome_gesto
