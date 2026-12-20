@@ -203,7 +203,7 @@ class Detector:
 class Camera:
     """Lê a webcam com pouca latência: descarta quadros entre os processados."""
 
-    def __init__(self, indice: int = 0, largura: int = 1280, altura: int = 960):
+    def __init__(self, indice: int = 0, largura: int = 640, altura: int = 480):
         self.indice = indice
         self.cap = cv2.VideoCapture(indice, cv2.CAP_DSHOW)
         self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
