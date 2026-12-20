@@ -1,5 +1,9 @@
 """Gestos do app derivados dos pontos da mão (pinças, dois dedos)."""
+import math
+
 from .detector import Mao
+
+ASPECTO = 4 / 3  # câmera 640x480
 
 # Limiares em proporção ao tamanho da mão (funcionam perto e longe)
 PINCA_FECHA = 0.28
@@ -16,8 +20,18 @@ def dois_dedos(mao: Mao, abre: float = PINCA_ABRE) -> bool:
 def palma_pelos_dedos(mao: Mao) -> bool:
     """Palma aberta pelos pontos: cinco dedos esticados. Vale quando o
     classificador do MediaPipe não reconhece (comum com a mão longe)."""
-    d = mao.dedos
-    return all(d[k] for k in ("polegar", "indicador", "medio", "anelar", "minimo")) and mao.pinca_indicador > 0.5
+    if mao.gesto not in ("None", "Open_Palm"):
+        return False  # o MediaPipe viu outro gesto: confia nele
+    p, t = mao.pontos, mao.tamanho
+
+    def dist(a, b):  # em tamanhos de mão
+        return math.hypot((p[a][0] - p[b][0]) * ASPECTO, p[a][1] - p[b][1]) / t
+
+    # Dedo esticado: ponta bem longe do pulso (dobrado fica perto de 1,0)
+    esticados = (dist(0, 8) > 1.55 and dist(0, 12) > 1.65 and dist(0, 16) > 1.55
+                 and dist(0, 20) > 1.3)
+    polegar_aberto = dist(4, 5) > 0.6
+    return esticados and polegar_aberto and mao.pinca_indicador > 0.6
 
 
 def gesto_app(mao: Mao | None) -> str:
