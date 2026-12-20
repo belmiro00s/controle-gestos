@@ -67,7 +67,7 @@ class Resultado:
 
 
 class Detector:
-    def __init__(self, tamanho_minimo_mao: float = 0.10):
+    def __init__(self, tamanho_minimo_mao: float = 0.025):
         self.tamanho_minimo_mao = tamanho_minimo_mao
         with open(garantir_modelo(), "rb") as f:
             buffer = f.read()
@@ -80,26 +80,73 @@ class Detector:
             min_tracking_confidence=0.5,
         )
         self._rec = vision.GestureRecognizer.create_from_options(opcoes)
+        # Segundo reconhecedor para "zoom": roda num recorte da imagem em
+        # resolução cheia quando a mão está longe demais para o quadro todo.
+        self._rec_zoom = vision.GestureRecognizer.create_from_options(vision.GestureRecognizerOptions(
+            base_options=BaseOptions(model_asset_buffer=buffer),
+            running_mode=vision.RunningMode.IMAGE,
+            num_hands=1,
+            min_hand_detection_confidence=0.5,
+            min_hand_presence_confidence=0.5,
+        ))
+        self._zoom_centro: tuple[float, float] | None = None  # última mão vista no zoom
+        self._zoom_visto = 0.0
+        self._varredura = 0
         self._ultimo_ts = 0
         self._centro_anterior: tuple[float, float] | None = None
         self._aspecto = 4 / 3
 
     def fechar(self):
         self._rec.close()
+        self._rec_zoom.close()
+
+    # Recortes (x0, y0) de meia largura/altura varridos quando não há mão:
+    # cobrem o quadro com sobreposição, começando pelo centro.
+    _RECORTES = [(0.25, 0.25), (0.0, 0.25), (0.5, 0.25), (0.25, 0.0), (0.0, 0.0), (0.5, 0.0),
+                 (0.25, 0.5), (0.0, 0.5), (0.5, 0.5)]
 
     def processar(self, quadro_bgr) -> Resultado:
         h, w = quadro_bgr.shape[:2]
         self._aspecto = w / h
         rgb = cv2.cvtColor(quadro_bgr, cv2.COLOR_BGR2RGB)
-        imagem = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        pequeno = cv2.resize(rgb, (640, round(640 * h / w)), interpolation=cv2.INTER_AREA) if w > 640 else rgb
         ts = max(int(time.monotonic() * 1000), self._ultimo_ts + 1)
         self._ultimo_ts = ts
-        res = self._rec.recognize_for_video(imagem, ts)
+        res = self._rec.recognize_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=pequeno), ts)
+        candidatas, longe = self._maos(res, 0.0, 0.0, 1.0, 1.0)
+        total = len(res.hand_landmarks)
 
+        if not candidatas:  # mão longe: tenta de novo num recorte ampliado
+            agora = time.monotonic()
+            if self._zoom_centro and agora - self._zoom_visto < 1.0:
+                cx, cy = self._zoom_centro
+                x0, y0 = min(max(cx - 0.25, 0.0), 0.5), min(max(cy - 0.25, 0.0), 0.5)
+            else:
+                x0, y0 = self._RECORTES[self._varredura % len(self._RECORTES)]
+                self._varredura += 1
+            px0, py0, pw, ph = int(x0 * w), int(y0 * h), w // 2, h // 2
+            recorte = rgb[py0:py0 + ph, px0:px0 + pw].copy()
+            rz = self._rec_zoom.recognize(mp.Image(image_format=mp.ImageFormat.SRGB, data=recorte))
+            zc, zl = self._maos(rz, px0 / w, py0 / h, pw / w, ph / h)
+            if zc:
+                candidatas, longe = zc, 0
+                total = max(total, len(rz.hand_landmarks))
+                self._zoom_centro = (zc[0].pontos[MEDIO_BASE][0], zc[0].pontos[MEDIO_BASE][1])
+                self._zoom_visto = agora
+            else:
+                longe += zl
+        else:
+            self._zoom_centro = None
+
+        mao = self._escolher(candidatas)
+        return Resultado(mao=mao, total_maos=total, ignoradas_longe=longe)
+
+    def _maos(self, res, ox, oy, sx, sy) -> tuple[list[Mao], int]:
+        """Converte o resultado do MediaPipe (de um recorte ox,oy,sx,sy) em Maos no quadro todo."""
         candidatas: list[Mao] = []
         longe = 0
         for i, pts in enumerate(res.hand_landmarks):
-            pontos = [(p.x, p.y, p.z) for p in pts]
+            pontos = [(ox + p.x * sx, oy + p.y * sy, p.z * sx) for p in pts]
             tamanho = self._dist(pontos, PULSO, MEDIO_BASE)
             if tamanho < self.tamanho_minimo_mao:
                 longe += 1
@@ -115,9 +162,7 @@ class Detector:
                 pinca_medio=self._dist(pontos, POLEGAR_PONTA, MEDIO_PONTA) / tamanho,
                 dedos=self._dedos(pontos),
             ))
-
-        mao = self._escolher(candidatas)
-        return Resultado(mao=mao, total_maos=len(res.hand_landmarks), ignoradas_longe=longe)
+        return candidatas, longe
 
     # --- auxiliares -------------------------------------------------------
     def _dist(self, pontos, a, b) -> float:
@@ -158,7 +203,7 @@ class Detector:
 class Camera:
     """Lê a webcam com pouca latência: descarta quadros entre os processados."""
 
-    def __init__(self, indice: int = 0, largura: int = 640, altura: int = 480):
+    def __init__(self, indice: int = 0, largura: int = 1280, altura: int = 960):
         self.indice = indice
         self.cap = cv2.VideoCapture(indice, cv2.CAP_DSHOW)
         self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))

@@ -8,7 +8,7 @@ ARQUIVO = os.path.join(PASTA, "config.json")
 
 PADRAO = {
     "camera": 0,
-    "tamanho_minimo_mao": 0.05,   # mãos menores que isso (longe) são ignoradas
+    "tamanho_minimo_mao": 0.025,  # mãos menores que isso (longe) são ignoradas
     # Área central da câmera (imagem espelhada, 0..1) que cobre a tela inteira
     "regiao": {"x0": 0.20, "x1": 0.80, "y0": 0.15, "y1": 0.70},
     "so_monitor_principal": False,

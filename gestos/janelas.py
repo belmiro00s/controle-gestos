@@ -76,7 +76,7 @@ class JanelaConfig:
         self._check(geral, "Mouse só no monitor principal", "so_monitor_principal")
         self.var_inicio = tk.BooleanVar(value=inicia_com_windows())
         ttk.Checkbutton(geral, text="Iniciar com o Windows", variable=self.var_inicio).pack(anchor="w", pady=3)
-        self._escala(geral, "Ignorar mãos mais longe (tamanho mínimo da mão)", "tamanho_minimo_mao", 0.04, 0.25, 2)
+        self._escala(geral, "Ignorar mãos mais longe (tamanho mínimo da mão)", "tamanho_minimo_mao", 0.02, 0.25, 3)
 
         mouse = self._aba(nb, "Mouse")
         self._escala(mouse, "Sensibilidade (maior = menos movimento do braço)", "sensibilidade", 0.5, 2.5, 2)
