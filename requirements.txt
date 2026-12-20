@@ -1,0 +1,10 @@
+# Python 3.12 (o MediaPipe 1.5 suporta do 3.9 ao 3.14)
+# O MediaPipe já instala o opencv-contrib-python. Não instale também o
+# opencv-python: os dois fornecem o módulo cv2 e entram em conflito.
+mediapipe==1.5.0
+numpy==2.5.5
+pillow==13.0.0
+pynput==1.8.2
+pycaw==20260927
+comtypes==1.5.0
+pystray==0.19.5
