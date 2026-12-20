@@ -156,9 +156,12 @@ class Servico(threading.Thread):
         """Mostra/fecha a janela de teste (tudo nesta thread, como o OpenCV exige)."""
         if imagem is None or not self.mostrar_teste or self._parar.is_set():
             if self._teste_aberto:
-                cv2.destroyWindow(visual.JANELA)
-                cv2.waitKey(1)
                 self._teste_aberto = False
+                try:  # fechada no X a janela já não existe
+                    cv2.destroyWindow(visual.JANELA)
+                    cv2.waitKey(1)
+                except cv2.error:
+                    pass
             return
         if not self._teste_aberto:
             cv2.namedWindow(visual.JANELA, cv2.WINDOW_NORMAL)
