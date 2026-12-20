@@ -13,6 +13,13 @@ def dois_dedos(mao: Mao, abre: float = PINCA_ABRE) -> bool:
             and mao.pinca_indicador > abre and mao.pinca_medio > abre)
 
 
+def palma_pelos_dedos(mao: Mao) -> bool:
+    """Palma aberta pelos pontos: cinco dedos esticados. Vale quando o
+    classificador do MediaPipe não reconhece (comum com a mão longe)."""
+    d = mao.dedos
+    return all(d[k] for k in ("polegar", "indicador", "medio", "anelar", "minimo")) and mao.pinca_indicador > 0.5
+
+
 def gesto_app(mao: Mao | None) -> str:
     if mao is None:
         return "Sem mão"

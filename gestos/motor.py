@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import som
-from .classificacao import dois_dedos, gesto_app
+from .classificacao import dois_dedos, gesto_app, palma_pelos_dedos
 from .detector import Mao
 from .midia import ACOES, ACOES_VOLUME, ControleMidia
 from .mouse import ControleMouse
@@ -49,7 +49,7 @@ def _chave(mao: Mao, cfg: dict) -> str | None:
     if dois_dedos(mao, cfg["pinca_abre"]):
         return "dois_dedos"
     forte = mao.confianca >= 0.6
-    if mao.gesto == "Open_Palm" and forte:
+    if (mao.gesto == "Open_Palm" and forte) or palma_pelos_dedos(mao):
         return "palma"
     if (mao.gesto == "Pointing_Up" and forte) or gesto_app(mao) == "Indicador levantado":
         return "indicador"
