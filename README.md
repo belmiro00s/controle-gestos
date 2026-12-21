@@ -69,6 +69,28 @@ de intervalo entre comandos. O volume não espera esse intervalo.
 
 Você pode trocar a ação de cada gesto do modo Mídia em **Configurações → Gestos de mídia**.
 
+## Voz
+
+Ligue em bandeja → **Controle por voz** (vem desligado). Diga **"computador"** e o
+comando, tudo junto ("computador, abre o navegador"), ou só "computador", espere o
+sinal e fale. Sem essa palavra nada é executado. O reconhecimento roda no seu PC: o
+áudio não é gravado nem enviado.
+
+| Para | Diga |
+|---|---|
+| Programas | "abre o ..." ou "vai para o ...": navegador, calculadora, explorador, bloco de notas, configurações, fotos |
+| Programas com nome em inglês | cromo (Chrome), discorde (Discord), estime (Steam), zape (WhatsApp), músicas (Spotify), filmes (Stremio) |
+| Janelas | fecha a janela, minimiza, maximiza, restaura, minimiza tudo, troca de janela, janela para a esquerda/direita, outro monitor, menu iniciar, bloqueia a tela |
+| Mídia | pausa, toca, próxima, anterior, mudo, aumenta o volume, abaixa o volume, volume trinta |
+| Edição | copia, cola, recorta, desfaz, refaz, salva, seleciona tudo, procura, apaga, apaga a palavra |
+| Teclas | enter, escape, espaço, próximo campo, seta para cima/baixo/esquerda/direita |
+| Navegador | nova aba, fecha a aba, reabre a aba, próxima aba, aba anterior, atualiza, volta, avança, tela cheia, aumenta/diminui o zoom |
+| Mouse | clica, clique duplo, clique direito, sobe, desce, topo da página, fim da página |
+| Desligar | para de ouvir (só a voz), desliga tudo (igual a Ctrl+Alt+G) |
+
+Um headset ajuda bastante. Para ver o que o app entende, sem executar nada:
+`.venv\Scripts\python.exe diagnostico_voz.py`
+
 ## Segurança
 
 - O botão do mouse é solto se a mão sumir, se o app travar ou se ele fechar.

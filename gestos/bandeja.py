@@ -22,12 +22,13 @@ def _icone(cor) -> Image.Image:
 
 
 class Bandeja:
-    def __init__(self, servico, ao_config, ao_calibrar, ao_sair):
+    def __init__(self, servico, voz, ao_config, ao_calibrar, ao_sair):
         self.servico = servico
         self._imagens = {m: _icone(c) for m, c in CORES.items()}
         menu = pystray.Menu(
             pystray.MenuItem("Ligado", lambda: servico.alternar(),
                              checked=lambda _: servico.ligado.is_set(), default=True),
+            pystray.MenuItem("Controle por voz", lambda: voz.alternar(), checked=lambda _: voz.cfg["voz"]),
             pystray.MenuItem("Janela de teste", self._teste, checked=lambda _: servico.mostrar_teste),
             pystray.MenuItem("Configurações...", lambda: ao_config()),
             pystray.MenuItem("Calibrar (30 s)...", lambda: ao_calibrar()),

@@ -8,10 +8,11 @@ from __future__ import annotations
 import ctypes
 import queue
 import threading
+import time
 import tkinter as tk
 
 _user32 = ctypes.windll.user32
-CORES = {"inativo": "#9aa0a6", "midia": "#f4b400", "mouse": "#34a853", "desligado": "#ea4335"}
+CORES = {"inativo": "#9aa0a6", "midia": "#f4b400", "mouse": "#34a853", "desligado": "#ea4335", "voz": "#4285f4"}
 
 
 class _Rect(ctypes.Structure):
@@ -23,6 +24,7 @@ class Aviso:
         self.tamanho = tamanho
         self._fila: queue.Queue = queue.Queue()
         self._ultimo = None
+        self._voz_ate = 0.0
         self._sumir_ms = int(sumir_inativo_s * 1000)
         self._pronto = threading.Event()
         self.root: tk.Tk | None = None
@@ -34,10 +36,17 @@ class Aviso:
         self._pronto.wait(3)
 
     def mostrar(self, modo: str, nome_modo: str, gesto: str, acao: str):
+        if time.monotonic() < self._voz_ate and modo != "desligado":
+            return  # deixa o aviso da voz aparecer por alguns segundos
         dado = (modo, nome_modo, gesto, acao)
         if dado != self._ultimo:
             self._ultimo = dado
             self._fila.put(dado)
+
+    def mostrar_voz(self, frase: str, acao: str, segundos: float = 3.0):
+        self._voz_ate = time.monotonic() + segundos
+        self._ultimo = dado = ("voz", "Voz", frase, acao)
+        self._fila.put(dado)
 
     def chamar(self, funcao):
         """Roda funcao() na thread do Tk (para abrir outras janelas, na Etapa 5)."""
@@ -133,6 +142,9 @@ class Aviso:
         if self._id_sumir:
             self.root.after_cancel(self._id_sumir)
             self._id_sumir = None
+        if modo == "voz":  # some sozinho mesmo se a câmera estiver desligada
+            espera = max(0.0, self._voz_ate - time.monotonic()) + 0.5
+            self._id_sumir = self.root.after(int(espera * 1000), lambda: self.root.attributes("-alpha", 0.0))
         if modo == "inativo" and not acao:
             self._id_sumir = self.root.after(self._sumir_ms, lambda: self.root.attributes("-alpha", 0.0))
             return

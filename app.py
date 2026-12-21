@@ -43,23 +43,28 @@ def main(abrir_teste: bool = False):
     from gestos.bandeja import Bandeja
     from gestos.janelas import JanelaCalibracao, JanelaConfig
     from gestos.servico import Servico
+    from gestos.voz import Voz
 
     cfg = config.carregar()
     aviso = Aviso(tamanho=cfg["tamanho_aviso"])
     aviso.iniciar()
     servico = Servico(cfg, aviso)
+    voz = Voz(cfg, servico, aviso)
 
     def sair():
         servico.parar()  # solta o mouse na hora
+        voz.parar()
         bandeja.icon.stop()
 
     bandeja = Bandeja(
         servico,
+        voz,
         ao_config=lambda: aviso.chamar(lambda: JanelaConfig.abrir(aviso.root, cfg, servico)),
         ao_calibrar=lambda: aviso.chamar(lambda: JanelaCalibracao.abrir(aviso.root, cfg, servico)),
         ao_sair=sair,
     )
     servico.ao_mudar_modo = bandeja.atualizar
+    voz.ao_mudar = lambda: bandeja.icon.update_menu()
     atalho = AtalhoEmergencia(servico.alternar)
 
     def erro_fatal(*args):
@@ -71,6 +76,7 @@ def main(abrir_teste: bool = False):
 
     servico.mostrar_teste = abrir_teste
     servico.start()
+    voz.start()
     atalho.iniciar()
     aviso.mostrar("inativo", "Inativo", "", "Pronto. Palma aberta por 1 s ativa o modo Mídia.")
     log.info("iniciado")
@@ -79,6 +85,8 @@ def main(abrir_teste: bool = False):
     finally:
         servico.parar()
         servico.join(3)
+        voz.parar()
+        voz.join(3)
         servico.motor.desligar()
         atalho.parar()
         aviso.fechar()

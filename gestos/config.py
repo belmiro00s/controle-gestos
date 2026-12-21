@@ -49,6 +49,7 @@ PADRAO = {
     "programa": "",               # aberto pelo gesto "abrir programa" (vazio = pergunta nas Configurações)
     "deslizar_distancia": 0.25,   # palma andando de lado: fração da largura da imagem
     "deslizar_tempo_s": 0.5,      # ...dentro deste tempo
+    "voz": False,                 # controle por voz ("computador, abre o navegador")
     "som": True,
     "tamanho_aviso": 1.6,         # tamanho do aviso no canto (1,0 = pequeno)
     "fps_inativo": 10,

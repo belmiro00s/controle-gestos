@@ -121,6 +121,18 @@ class JanelaConfig:
         self._escala(gestos, "Passo do volume no joinha", "passo_volume", 0.01, 0.10, 2)
         self._escala(gestos, "Confiança mínima", "confianca_midia", 0.5, 0.95, 2)
 
+        voz = self._aba(nb, "Voz")
+        self._check(voz, "Controle por voz (usa o microfone padrão do Windows)", "voz")
+        ttk.Label(voz, foreground="#666", justify="left", text=(
+            'Diga "computador" e o comando, tudo junto ou esperando o sinal:\n\n'
+            "•  abre o navegador, vai para a calculadora\n"
+            "•  fecha a janela, minimiza tudo, troca de janela\n"
+            "•  pausa, próxima música, volume trinta, mudo\n"
+            "•  copia, cola, desfaz, nova aba, enter\n"
+            "•  clica, clique duplo, desce a página\n"
+            "•  para de ouvir\n\n"
+            "A lista completa está no README. O áudio não é gravado nem enviado.")).pack(anchor="w", pady=6)
+
         botoes = ttk.Frame(w)
         botoes.pack(fill="x", padx=10, pady=(0, 10))
         ttk.Button(botoes, text="Restaurar padrões", command=self._padroes).pack(side="left")
