@@ -110,6 +110,19 @@ Com os números na tela não precisa dizer "computador" antes. Botões como Envi
 e Comprar esperam um "confirma" (a grade não sabe o que há embaixo, então clica direto).
 O app lê só nome e posição dos itens: não fotografa a tela.
 
+### Fazer coisas dentro de qualquer programa (com o assistente)
+
+| Diga | O que faz |
+|---|---|
+| "acha a Ana no WhatsApp", "toca Aquarela no Spotify" | Clica no item se estiver à vista; se não, usa a pesquisa do programa e abre o resultado |
+| "vai nas configurações e liga o modo escuro" | Faz os passos em ordem, lendo o que aparece na janela |
+| "coloca Recife no campo cidade e salva" | Preenche campos (menos os de senha) |
+| "manda mensagem pra Maria dizendo que eu chego em dez minutos" | Abre a conversa, escreve e pergunta. **Só envia depois do "confirma"** |
+
+Antes de escrever, confere se a conversa aberta é a da pessoa certa e não mexe em rascunhos que já
+existam. Se houver mais de um contato parecido, pergunta qual. Se você mudar de janela, ele para.
+Funciona nos programas que informam ao Windows o que há na tela; jogos, em geral, não informam.
+
 ### Frases prontas
 
 | Para | Diga |

@@ -163,6 +163,8 @@ class Voz(threading.Thread):
         if self.comandos.tela is None:
             from .tela import Tela
             self.comandos.tela = Tela(self.aviso, self.comandos)
+            from .conversa import Conversa
+            self.comandos.conversa = Conversa(self.comandos, self.comandos.tela)
         if self.cerebro.preparar():
             self.cerebro.carregar()
         else:
@@ -199,6 +201,10 @@ class Voz(threading.Thread):
             pedido = ouvido.depois_da_ativacao(texto)
         if self._interrompido and ouvido.so_parar(pedido or texto):
             self._interrompido = False
+            if self.comandos.pendente:  # "não", "para" por cima da pergunta: não faz
+                self.comandos.pendente = None
+                self._armado_ate = 0.0
+                self.aviso.mostrar_voz(f'"{texto}"', "Cancelado")
             return  # só queria silêncio
         self._interrompido = False
         if pedido is None:
@@ -318,7 +324,8 @@ class Voz(threading.Thread):
         simples = ouvido.simplificar(pedido)
         self._em_silencio = False
         if self.comandos.pendente:
-            if simples in ("confirma", "confirmo", "sim", "pode", "confirmar"):
+            if simples in ("confirma", "confirmo", "sim", "pode", "confirmar", "envia", "pode enviar", "pode mandar", "manda",
+                           "sim confirma", "sim pode enviar", "sim pode mandar", "isso confirma"):
                 return self.comandos.confirmar()
             self.comandos.pendente = None
             if simples in ("cancela", "cancelar", "nao", "deixa"):

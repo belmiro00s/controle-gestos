@@ -137,6 +137,7 @@ class Comandos:
         self._tirados: set[str] = set()  # itens que a pessoa mandou tirar da nota
         self._texto = ""  # o que ele escreveu na última nota
         self._escrito = (0, 0, 0.0)  # janela, quantas colagens e quando: para poder reescrever
+        self.conversa = None  # contatos e mensagens (gestos/conversa.py)
         self.tela = None  # clique por voz (gestos/tela.py)
         self.tabela: dict[str, tuple[str, object]] = {}
         self._programas()
@@ -457,6 +458,10 @@ class Comandos:
                 and self._exe(janela).lower() in ("notepad", "notepad++", "winword", "wordpad"):
             return self.acrescentar(texto)
         return self.digitar(texto)
+
+    def na_frente(self) -> str:
+        janela = _user32.GetForegroundWindow()
+        return self._exe(janela) if janela else ""
 
     def nota_atual(self) -> str:
         janela, vezes, quando = self._escrito
