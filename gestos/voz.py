@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import re
 import threading
 import time
 
@@ -72,6 +73,8 @@ class Voz(threading.Thread):
         self.cerebro: Cerebro | None = None
         self.fala = None  # voz das respostas (Piper)
         self._em_silencio = False
+        self._evitar_ate = 0.0  # até quando não usar o microfone escolhido (falhou)
+        self._mic_ruim = ""
         self._tem_ia: bool | None = None
         self._cheia_desde: float | None = None
 
@@ -211,6 +214,16 @@ class Voz(threading.Thread):
                 return "Cancelado"
         if self.comandos.tela:
             resposta = self.comandos.tela.atender(pedido)
+            if resposta and resposta.startswith("Não achei") and self.cerebro and " e " in f" {simples} ":
+                # "clica em X e escreve Y": clica primeiro, o resto é outro pedido
+                primeiro, resto = re.split(r"\s*,?\s+e\s+", pedido, maxsplit=1)
+                clicou = self.comandos.tela.atender(primeiro)
+                if clicou and clicou.startswith("Cliquei"):
+                    time.sleep(0.4)
+                    depois = self.atender(resto)
+                    self._em_silencio = False
+                    return f"{clicou}. {depois}"
+                resposta = clicou if clicou and not clicou.startswith("Não achei") else None
             if resposta is not None:
                 self._em_silencio = resposta.startswith(("Cliquei", "Pronto", "Aproximei"))
                 return resposta
@@ -276,7 +289,10 @@ class Voz(threading.Thread):
         import sounddevice as sd
         audio: queue.Queue = queue.Queue(maxsize=50)
 
+        recebidos = [0]  # contado na chegada: vale mesmo com o laço ocupado pensando ou falando
+
         def chegou(dados, _n, _t, _estado):
+            recebidos[0] += 1
             try:
                 audio.put_nowait(bytes(dados))
             except queue.Full:
@@ -289,18 +305,33 @@ class Voz(threading.Thread):
         conferir = time.monotonic() + 2
         escolhido = self.cfg["microfone"]
         numero = microfones().get(escolhido) if escolhido else None
+        if numero is not None and escolhido == self._mic_ruim and time.monotonic() < self._evitar_ate:
+            numero = None
         inicio = 'Ouvindo. Diga "computador" e o comando'
         if escolhido and numero is None:
-            log.warning("microfone escolhido não encontrado; usando o padrão")
-            inicio = f"{escolhido} não encontrado. Usando o microfone padrão"
+            log.warning("microfone escolhido sem sinal ou desconectado; usando o padrão")
+            inicio = f"{escolhido} sem sinal. Usando o microfone padrão"
         with sd.RawInputStream(device=numero, samplerate=TAXA, blocksize=TAXA // 10, dtype="int16", channels=1, callback=chegou):
             log.info("ouvindo: %s", escolhido if numero is not None else "microfone padrão")
             self.aviso.mostrar_voz("", inicio, 4)
+            espera = 10.0  # fone Bluetooth leva alguns segundos para abrir o microfone
+            medir = 0.0  # começa a medir no primeiro áudio
             while self._ativa() and self.cfg["microfone"] == escolhido:
                 try:
-                    bloco = audio.get(timeout=2)
+                    bloco = audio.get(timeout=espera)
+                    espera = 4.0
                 except queue.Empty:
+                    if numero is not None:
+                        self._trocar_mic(escolhido)
+                        return
                     raise RuntimeError("o microfone parou de responder")
+                passou = time.monotonic() - medir
+                if not medir or passou >= 10:
+                    # Deviam chegar 10 blocos por segundo; menos de 6 já corta as palavras
+                    if medir and numero is not None and recebidos[0] < 6 * passou:
+                        self._trocar_mic(escolhido)
+                        return
+                    recebidos[0], medir = 0, time.monotonic()
                 if time.monotonic() >= conferir and not falas.falando:
                     conferir = time.monotonic() + 2
                     if self._quer_ia() != com_ia:
@@ -320,6 +351,12 @@ class Voz(threading.Thread):
                     continue
                 if rec.AcceptWaveform(bloco):
                     self.tratar(json.loads(rec.Result()), time.monotonic())
+
+    def _trocar_mic(self, nome: str):
+        """O microfone escolhido está falhando (comum em Bluetooth): usa o padrão por
+        pelo menos 5 min (volta a tentar quando o áudio for reaberto depois disso)."""
+        log.warning("áudio falhando em %s; usando o microfone padrão", nome)
+        self._mic_ruim, self._evitar_ate = nome, time.monotonic() + 300
 
     def tratar(self, resultado: dict, agora: float):
         tipo, frase = interpretar(resultado, agora < self._armado_ate)
