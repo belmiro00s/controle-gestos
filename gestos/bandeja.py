@@ -29,6 +29,8 @@ class Bandeja:
             pystray.MenuItem("Ligado", lambda: servico.alternar(),
                              checked=lambda _: servico.ligado.is_set(), default=True),
             pystray.MenuItem("Controle por voz", lambda: voz.alternar(), checked=lambda _: voz.cfg["voz"]),
+            pystray.MenuItem("Assistente com IA", lambda: voz.alternar_ia(),
+                             checked=lambda _: voz.cfg["assistente"], enabled=lambda _: voz.cfg["voz"]),
             pystray.MenuItem("Janela de teste", self._teste, checked=lambda _: servico.mostrar_teste),
             pystray.MenuItem("Configurações...", lambda: ao_config()),
             pystray.MenuItem("Calibrar (30 s)...", lambda: ao_calibrar()),

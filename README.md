@@ -78,6 +78,9 @@ sinal e fale. Sem essa palavra nada é executado. O reconhecimento roda no seu P
 
 ### Assistente com IA local (opcional)
 
+Para desligar só a IA e liberar a placa de vídeo, clique com o botão direito no ícone da bandeja e
+desmarque **Assistente com IA**. Os gestos e as frases prontas continuam funcionando.
+
 Com placa NVIDIA de 10 GB ou mais, rode `instalar_ia.bat` (baixa uns 12 GB). A voz passa
 a usar o Whisper e uma IA que roda no seu PC, pelo Ollama, e entende frases livres:
 

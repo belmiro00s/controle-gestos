@@ -165,6 +165,21 @@ class Voz(threading.Thread):
             self.aviso.mostrar_voz("", "Controle por voz desligado")
         self.ao_mudar()
 
+    def alternar_ia(self):
+        """Liga ou desliga só a IA; os gestos e as frases prontas continuam."""
+        from . import config
+        ligada = self.cfg["assistente"] = not self.cfg["assistente"]
+        config.salvar(self.cfg)
+        log.info("assistente com IA %s pelo menu", "ligado" if ligada else "desligado")
+        if not ligada:
+            texto = "Assistente com IA desligado"
+        elif self._jogo:
+            texto = "Assistente com IA ligado: volta quando o jogo fechar"
+        else:
+            texto = "Assistente com IA ligado"
+        self.aviso.mostrar_voz("", texto, 4)
+        self.ao_mudar()
+
     def parar(self):
         self._parar.set()
 
@@ -180,6 +195,8 @@ class Voz(threading.Thread):
                 ultima = self.cfg["voz"]
                 self.ao_mudar()
             if not self._ativa():
+                if self.whisper and not self._parar.is_set() and (not self.cfg["voz"] or not self._quer_ia()):
+                    self._soltar_ia()  # voz ou IA desligada, ou um jogo aberto: libera a placa
                 self._parar.wait(0.2)
                 continue
             try:
