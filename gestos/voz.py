@@ -9,12 +9,15 @@ enviado. Sem a palavra de ativação, nada é executado.
 """
 from __future__ import annotations
 
+import collections
 import json
 import logging
 import queue
 import re
 import threading
 import time
+
+import numpy as np
 
 from . import ouvido
 from .cerebro import Cerebro, SemIA, hora_ou_data
@@ -25,6 +28,7 @@ log = logging.getLogger("gestos")
 ATIVACAO = "computador"
 TAXA = 16000
 CONFIANCA = 0.7        # mínima da palavra de ativação
+ESPERA_RESTO_S = 4.0    # quando a frase fica pela metade
 ESPERA_COMANDO_S = 6.0  # depois de "computador" sozinho
 
 
@@ -72,6 +76,10 @@ class Voz(threading.Thread):
         self.whisper: ouvido.Whisper | None = None
         self.cerebro: Cerebro | None = None
         self.fala = None  # voz das respostas (Piper)
+        self._audio: queue.Queue = queue.Queue()
+        self._sobra: collections.deque = collections.deque()  # áudio da interrupção, para reouvir inteiro
+        self._interrompido = False
+        self._meio = None  # (áudio, prazo) de uma frase que ficou pela metade
         self._em_silencio = False
         self._evitar_ate = 0.0  # até quando não usar o microfone escolhido (falhou)
         self._mic_ruim = ""
@@ -175,11 +183,18 @@ class Voz(threading.Thread):
             import gc
             gc.collect()
 
-    def tratar_fala(self, audio, agora: float):
+    def tratar_fala(self, audio, agora: float, final: bool = False):
+        if self._meio and not final:  # continuação da frase que ficou pela metade
+            audio = np.concatenate([self._meio[0], audio])
+            self._armado_ate = agora + 1
+        self._meio = None
         texto = self.whisper.transcrever(audio)
         if not texto:
             return
         pedido = ouvido.separar_ativacao(texto)
+        if pedido is None and self._interrompido:
+            pedido = ouvido.depois_da_ativacao(texto)
+        self._interrompido = False
         if pedido is None:
             tela = self.comandos.tela
             if agora >= self._armado_ate:
@@ -190,18 +205,73 @@ class Voz(threading.Thread):
         if not ouvido.simplificar(pedido):
             self._armar(agora)
             return
+        if not final and ouvido.simplificar(pedido) not in self._rapidas and ouvido.incompleta(pedido):
+            self._meio = (audio, time.monotonic() + ESPERA_RESTO_S)
+            self._armado_ate = agora + ESPERA_RESTO_S + 1
+            self.aviso.mostrar_voz(f'"{pedido}"', "Pode continuar...", ESPERA_RESTO_S)
+            return
         self._armado_ate = 0.0
         self.aviso.mostrar_voz(f'"{pedido}"', "...", 20)
         resposta = self.atender(pedido)
         self.aviso.mostrar_voz(f'"{pedido}"', resposta, min(12.0, 4 + len(resposta) / 18))
         if self.fala and self.cfg["falar_respostas"] and not self._em_silencio:
-            # O microfone é ignorado enquanto fala (o que chegar é descartado em _ouvir)
-            self.fala.falar(resposta, self.cfg["volume_fala"], self._ativa)
-            time.sleep(0.3)  # eco do fim da fala
+            if self._falar(resposta) and not self.comandos.pendente:
+                self._armado_ate = time.monotonic() + 8  # interrompeu: o que vier é para ele
+                return
         if self.comandos.pendente:
             self._armado_ate = time.monotonic() + 15
-        elif resposta.rstrip().endswith("?"):  # perguntou algo: a resposta não precisa de "computador"
+        elif self._pediu_algo(resposta):  # perguntou algo: a resposta não precisa de "computador"
             self._armado_ate = time.monotonic() + 10
+
+    @staticmethod
+    def _pediu_algo(resposta: str) -> bool:
+        return "?" in resposta or bool(re.search(r"\b(me diga|me fale|diga |preciso saber|não entendi)", resposta, re.I))
+
+    def _falar(self, resposta: str) -> bool:
+        """Fala a resposta ouvindo o microfone. True se a pessoa interrompeu."""
+        from .fala import para_falar
+        calar = threading.Event()
+        t = threading.Thread(target=self.fala.falar, daemon=True, args=(
+            resposta, self.cfg["volume_fala"], lambda: self._ativa() and not calar.is_set()))
+        t.start()
+        livre = bool(self.comandos.pendente) or self._pediu_algo(resposta)
+        dita = f"{resposta} {para_falar(resposta)}"
+        ultimos: collections.deque = collections.deque(maxlen=30)  # 3 s
+        novos, tipo, fim = 0, None, False
+        while not fim:
+            fim = not t.is_alive()  # confere uma última vez depois que termina
+            try:
+                bloco = self._audio.get(timeout=0.1)
+                while True:
+                    ultimos.append(bloco)
+                    novos += 1
+                    bloco = self._audio.get_nowait()
+            except queue.Empty:
+                pass
+            if novos < 5 and not (fim and novos):
+                continue
+            novos = 0
+            audio = np.frombuffer(b"".join(ultimos), np.int16).astype(np.float32)
+            fortes = sum(float(np.sqrt(np.mean(np.frombuffer(b, np.int16).astype(np.float32) ** 2))) > 60
+                         for b in list(ultimos)[-12:])
+            if fortes < 3:
+                continue
+            tipo = ouvido.interrompe(self.whisper.transcrever(audio / 32768.0), dita, livre,
+                                    len(ultimos) == ultimos.maxlen)
+            if tipo:
+                break
+        calar.set()
+        t.join(2)
+        if tipo in ("chamou", "respondeu"):
+            self._sobra.extend(ultimos)  # a frase pode ainda estar no meio: ouve de novo, inteira
+            self._interrompido = True
+        else:
+            time.sleep(0.2)  # eco do fim da fala
+            while not self._audio.empty():
+                self._audio.get_nowait()
+        if tipo:
+            log.info("fala interrompida (%s)", tipo)
+        return tipo is not None
 
     def atender(self, pedido: str) -> str:
         simples = ouvido.simplificar(pedido)
@@ -287,7 +357,9 @@ class Voz(threading.Thread):
 
     def _ouvir(self):
         import sounddevice as sd
-        audio: queue.Queue = queue.Queue(maxsize=50)
+        audio = self._audio = queue.Queue(maxsize=300)
+        self._sobra.clear()
+        self._meio, self._interrompido = None, False
 
         recebidos = [0]  # contado na chegada: vale mesmo com o laço ocupado pensando ou falando
 
@@ -318,7 +390,7 @@ class Voz(threading.Thread):
             medir = 0.0  # começa a medir no primeiro áudio
             while self._ativa() and self.cfg["microfone"] == escolhido:
                 try:
-                    bloco = audio.get(timeout=espera)
+                    bloco = self._sobra.popleft() if self._sobra else audio.get(timeout=espera)
                     espera = 4.0
                 except queue.Empty:
                     if numero is not None:
@@ -345,9 +417,9 @@ class Voz(threading.Thread):
                         self._armado_ate += 15  # já começou a falar: não perde o prazo no meio
                     if fala is not None:
                         self.tratar_fala(fala, time.monotonic())
-                        while not audio.empty():  # o que chegou enquanto trabalhava é velho
-                            audio.get_nowait()
-                        falas.zerar()
+                    elif self._meio and not falas.falando and time.monotonic() > self._meio[1]:
+                        self._armado_ate = time.monotonic() + 1
+                        self.tratar_fala(self._meio[0], time.monotonic(), final=True)  # não continuou
                     continue
                 if rec.AcceptWaveform(bloco):
                     self.tratar(json.loads(rec.Result()), time.monotonic())

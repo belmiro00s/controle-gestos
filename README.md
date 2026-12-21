@@ -87,7 +87,9 @@ a usar o Whisper e uma IA que roda no seu PC, pelo Ollama, e entende frases livr
 - "computador, que horas são?"
 
 Ela responde em voz alta (dá para desligar em Configurações → Voz). Nos comandos rápidos,
-como "pausa", só aparece o aviso.
+como "pausa", só aparece o aviso. Para interromper, diga "para" ou já emende "computador, ..."; se
+ela fez uma pergunta, é só responder por cima. Se a frase ficar pela metade ("abre o..."), ela espera
+mais 4 s pelo resto.
 
 Quando a IA quer apertar Enter ou Delete, ela espera você dizer "confirma". Com um jogo
 em tela cheia, a IA sai da placa de vídeo e ficam só as frases prontas abaixo.

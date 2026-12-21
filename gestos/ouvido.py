@@ -116,3 +116,55 @@ def separar_ativacao(texto: str) -> str | None:
     if palavra.endswith("s") or difflib.SequenceMatcher(None, palavra, "computador").ratio() < 0.85:
         return None
     return texto[m.end():].strip()
+
+
+_PARAR = re.compile(r"((para|pare|parar|chega|cala( a)? boca|cale se|silencio|quieto|espera( ai)?|cancela|deixa|"
+                    r"ta bom|pode parar|para de falar|nao)( |$))+")
+# Terminar assim quer dizer que a pessoa parou para pensar no meio da frase
+_CONTINUA = set("e o a os as de do da dos das no na nos nas em um uma para pra pro com que por ao meu minha "
+                "ate se ou mas tipo entao".split())
+_FALTA_O_QUE = set("abre abrir fecha fechar pesquisa pesquisar procura escreve escrever digita clica clicar "
+                   "toca coloca bota quero quer queria vai aumenta diminui".split())
+
+
+def incompleta(pedido: str) -> bool:
+    """'abre o', 'pesquisa', 'quero que tipo...': falta o resto da frase."""
+    limpo = pedido.strip().lower()
+    palavras = simplificar(limpo).split()
+    if not palavras:
+        return False
+    if limpo.endswith(("...", "…")) or re.search(r"\b(h[ãa]|hum+|hm+|ahn?|eh)\W*$", limpo):
+        return True
+    if len(palavras) == 1:
+        return palavras[0] in _FALTA_O_QUE
+    return palavras[-1] in _CONTINUA and not re.search(r"é\W*$", limpo)
+
+
+def interrompe(texto: str, resposta: str, livre: bool, janela_cheia: bool = False) -> str | None:
+    """O que o microfone ouviu enquanto o assistente falava é a pessoa interrompendo?
+
+    "chamou" (disse computador), "parar" (disse para, chega...), "respondeu" (só se
+    livre: ele fez uma pergunta) ou None. O eco da própria resposta não conta."""
+    ouvido_ = simplificar(texto)
+    dita = simplificar(resposta).split()
+    if not ouvido_:
+        return None
+    if "computador" in ouvido_.split() and "computador" not in dita:
+        return "chamou"
+    novas = [p for p in ouvido_.split()
+             if not any(difflib.SequenceMatcher(None, p, d).ratio() >= 0.6 for d in dita)]
+    if _PARAR.fullmatch(ouvido_) or _PARAR.fullmatch(" ".join(novas)):
+        return "respondeu" if livre else "parar"
+    if livre:
+        # O eco repete a resposta na mesma ordem, e em 3 s traria bem mais que 4 palavras
+        ditas = ouvido_.split()
+        iguais = sum(b.size for b in difflib.SequenceMatcher(None, ditas, dita, False).get_matching_blocks())
+        if iguais <= 0.5 * len(ditas) or (janela_cheia and len(ditas) <= 4):
+            return "respondeu"
+    return None
+
+
+def depois_da_ativacao(texto: str) -> str | None:
+    """Como separar_ativacao, mas aceita sobras da voz do assistente antes de "computador"."""
+    achados = list(re.finditer(r"\bcomputador\b", texto, re.I))
+    return texto[achados[-1].end():].strip(" ,.!?") if achados else None
