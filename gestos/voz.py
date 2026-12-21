@@ -25,6 +25,7 @@ from .comandos import Comandos, listar_programas
 from .modelo import garantir_modelo_voz
 
 log = logging.getLogger("gestos")
+logging.getLogger("faster_whisper").setLevel(logging.WARNING)
 ATIVACAO = "computador"
 TAXA = 16000
 CONFIANCA = 0.7        # mínima da palavra de ativação
@@ -79,6 +80,7 @@ class Voz(threading.Thread):
         self._audio: queue.Queue = queue.Queue()
         self._sobra: collections.deque = collections.deque()  # áudio da interrupção, para reouvir inteiro
         self._interrompido = False
+        self._eco = False  # o microfone pega a voz do assistente
         self._meio = None  # (áudio, prazo) de uma frase que ficou pela metade
         self._em_silencio = False
         self._evitar_ate = 0.0  # até quando não usar o microfone escolhido (falhou)
@@ -237,7 +239,10 @@ class Voz(threading.Thread):
         livre = bool(self.comandos.pendente) or self._pediu_algo(resposta)
         dita = f"{resposta} {para_falar(resposta)}"
         ultimos: collections.deque = collections.deque(maxlen=30)  # 3 s
+        while not self._audio.empty():  # o que chegou enquanto pensava
+            ultimos.append(self._audio.get_nowait())
         novos, tipo, fim = 0, None, False
+        desde, ouviu_eco, seguidas = 0, False, 0  # desde: blocos ouvidos com ele já falando
         while not fim:
             fim = not t.is_alive()  # confere uma última vez depois que termina
             try:
@@ -245,6 +250,7 @@ class Voz(threading.Thread):
                 while True:
                     ultimos.append(bloco)
                     novos += 1
+                    desde += 1
                     bloco = self._audio.get_nowait()
             except queue.Empty:
                 pass
@@ -256,10 +262,22 @@ class Voz(threading.Thread):
                          for b in list(ultimos)[-12:])
             if fortes < 3:
                 continue
-            tipo = ouvido.interrompe(self.whisper.transcrever(audio / 32768.0), dita, livre,
-                                    len(ultimos) == ultimos.maxlen)
+            texto = self.whisper.transcrever(audio / 32768.0)
+            if ouvido.eh_eco(texto, dita):
+                ouviu_eco = self._eco = True
+            tipo = ouvido.interrompe(texto, dita, livre, desde >= ultimos.maxlen)
+            if tipo == "respondeu":
+                # Só com fone: nas caixas não dá para separar uma resposta solta do eco.
+                # E duas conferidas seguidas, para um ruído não cortar a fala.
+                seguidas += 1
+                if self._eco or (seguidas < 2 and not fim):
+                    tipo = None
+            else:
+                seguidas = 0
             if tipo:
                 break
+        if tipo is None and not ouviu_eco:
+            self._eco = False  # falou tudo sem se ouvir: está no fone
         calar.set()
         t.join(2)
         if tipo in ("chamou", "respondeu"):

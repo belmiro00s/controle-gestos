@@ -140,6 +140,13 @@ def incompleta(pedido: str) -> bool:
     return palavras[-1] in _CONTINUA and not re.search(r"é\W*$", limpo)
 
 
+def eh_eco(texto: str, resposta: str) -> bool:
+    """O microfone está pegando a voz do assistente (som nas caixas)?"""
+    ditas, dita = simplificar(texto).split(), simplificar(resposta).split()
+    iguais = sum(b.size for b in difflib.SequenceMatcher(None, ditas, dita, False).get_matching_blocks())
+    return iguais >= 3 and iguais >= 0.5 * len(ditas)
+
+
 def interrompe(texto: str, resposta: str, livre: bool, janela_cheia: bool = False) -> str | None:
     """O que o microfone ouviu enquanto o assistente falava é a pessoa interrompendo?
 
