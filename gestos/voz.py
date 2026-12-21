@@ -29,6 +29,7 @@ logging.getLogger("faster_whisper").setLevel(logging.WARNING)
 ATIVACAO = "computador"
 TAXA = 16000
 CONFIANCA = 0.7        # mínima da palavra de ativação
+FORA_DO_JOGO_S = 120.0  # fora da tela cheia, com o jogo ainda aberto, até a IA voltar
 JANELA = 35             # blocos (3,5 s) analisados enquanto ele fala
 ESPERA_RESTO_S = 4.0    # quando a frase fica pela metade
 ESPERA_COMANDO_S = 6.0  # depois de "computador" sozinho
@@ -40,6 +41,20 @@ def _tela_cheia() -> bool:
     estado = ctypes.c_int()
     ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(estado))
     return estado.value in (2, 3)
+
+
+def _processo_da_frente() -> int:
+    import ctypes
+    from ctypes import wintypes
+    from .comandos import _user32
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(_user32.GetForegroundWindow() or 0), ctypes.byref(pid))
+    return pid.value
+
+
+def _processo_vivo(pid: int) -> bool:
+    import psutil
+    return psutil.pid_exists(pid)
 
 
 def microfones() -> dict[str, int]:
@@ -88,6 +103,8 @@ class Voz(threading.Thread):
         self._mic_ruim = ""
         self._tem_ia: bool | None = None
         self._cheia_desde: float | None = None
+        self._jogo = 0  # processo do jogo em tela cheia
+        self._fora_desde: float | None = None
 
     # --- comandos (chamados de outras threads) ----------------------------
     def alternar(self):
@@ -138,11 +155,27 @@ class Voz(threading.Thread):
 
     # --- assistente (Whisper + IA) ------------------------------------------
     def _em_jogo(self) -> bool:
-        if not _tela_cheia():
-            self._cheia_desde = None
+        """Com um jogo em tela cheia, a placa de vídeo é dele.
+
+        Sair um instante (Alt+Tab, menu Iniciar) não traz a IA de volta: recarregar
+        trava o jogo. Ela volta quando ele fecha ou após 2 min seguidos fora dele."""
+        agora = time.monotonic()
+        if _tela_cheia():
+            if self._cheia_desde is None:
+                # Abrindo o app com o jogo já na tela: nem carrega
+                self._cheia_desde = agora if self.whisper else agora - 10
+            if self._jogo or agora - self._cheia_desde > 5:
+                self._jogo, self._fora_desde = _processo_da_frente() or self._jogo, None
+                return True
             return False
-        self._cheia_desde = self._cheia_desde or time.monotonic()
-        return time.monotonic() - self._cheia_desde > 5
+        self._cheia_desde = None
+        if not self._jogo:
+            return False
+        self._fora_desde = self._fora_desde or agora
+        if _processo_vivo(self._jogo) and agora - self._fora_desde < FORA_DO_JOGO_S:
+            return True
+        self._jogo, self._fora_desde = 0, None
+        return False
 
     def _quer_ia(self) -> bool:
         if not self.cfg["assistente"] or self._em_jogo():
