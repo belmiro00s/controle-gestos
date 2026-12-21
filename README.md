@@ -87,8 +87,10 @@ a usar o Whisper e uma IA que roda no seu PC, pelo Ollama, e entende frases livr
 - "computador, que horas são?"
 
 Ela responde em voz alta (dá para desligar em Configurações → Voz). Nos comandos rápidos,
-como "pausa", só aparece o aviso. Para interromper, diga "para" ou já emende "computador, ..."; se
-ela fez uma pergunta e você está de fone, é só responder por cima (nas caixas, espere ela terminar). Se a frase ficar pela metade ("abre o..."), ela espera
+como "pausa", só aparece o aviso. Para interromper,
+é só falar qualquer coisa por cima: ela para e atende o que você disse, sem precisar de "computador"
+("para" ou "chega" só a calam). Funciona também com o som nas caixas, porque o app tira a voz dela do
+microfone. Se a frase ficar pela metade ("abre o..."), ela espera
 mais 4 s pelo resto.
 
 Quando a IA quer apertar Enter ou Delete, ela espera você dizer "confirma". Com um jogo

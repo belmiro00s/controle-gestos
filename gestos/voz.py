@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from . import ouvido
+from . import eco, ouvido
 from .cerebro import Cerebro, SemIA, hora_ou_data
 from .comandos import Comandos, listar_programas
 from .modelo import garantir_modelo_voz
@@ -29,6 +29,7 @@ logging.getLogger("faster_whisper").setLevel(logging.WARNING)
 ATIVACAO = "computador"
 TAXA = 16000
 CONFIANCA = 0.7        # mínima da palavra de ativação
+JANELA = 35             # blocos (3,5 s) analisados enquanto ele fala
 ESPERA_RESTO_S = 4.0    # quando a frase fica pela metade
 ESPERA_COMANDO_S = 6.0  # depois de "computador" sozinho
 
@@ -80,7 +81,6 @@ class Voz(threading.Thread):
         self._audio: queue.Queue = queue.Queue()
         self._sobra: collections.deque = collections.deque()  # áudio da interrupção, para reouvir inteiro
         self._interrompido = False
-        self._eco = False  # o microfone pega a voz do assistente
         self._meio = None  # (áudio, prazo) de uma frase que ficou pela metade
         self._em_silencio = False
         self._evitar_ate = 0.0  # até quando não usar o microfone escolhido (falhou)
@@ -196,6 +196,9 @@ class Voz(threading.Thread):
         pedido = ouvido.separar_ativacao(texto)
         if pedido is None and self._interrompido:
             pedido = ouvido.depois_da_ativacao(texto)
+        if self._interrompido and ouvido.so_parar(pedido or texto):
+            self._interrompido = False
+            return  # só queria silêncio
         self._interrompido = False
         if pedido is None:
             tela = self.comandos.tela
@@ -230,66 +233,85 @@ class Voz(threading.Thread):
         return "?" in resposta or bool(re.search(r"\b(me diga|me fale|diga |preciso saber|não entendi)", resposta, re.I))
 
     def _falar(self, resposta: str) -> bool:
-        """Fala a resposta ouvindo o microfone. True se a pessoa interrompeu."""
+        """Fala a resposta ouvindo o microfone. True se a pessoa falou por cima.
+
+        O eco da própria voz é subtraído; se sobrar fala de alguém, ele se cala e o
+        que a pessoa disse vira o próximo pedido."""
         from .fala import para_falar
         calar = threading.Event()
+        dita = f"{resposta} {para_falar(resposta)}"
+        ultimos: collections.deque = collections.deque([bytes(TAXA // 5)] * JANELA, maxlen=JANELA)
+        while not self._audio.empty():  # o que chegou enquanto pensava
+            ultimos.append(self._audio.get_nowait())
+        self.fala.tocado.clear()
         t = threading.Thread(target=self.fala.falar, daemon=True, args=(
             resposta, self.cfg["volume_fala"], lambda: self._ativa() and not calar.is_set()))
         t.start()
-        livre = bool(self.comandos.pendente) or self._pediu_algo(resposta)
-        dita = f"{resposta} {para_falar(resposta)}"
-        ultimos: collections.deque = collections.deque(maxlen=30)  # 3 s
-        while not self._audio.empty():  # o que chegou enquanto pensava
-            ultimos.append(self._audio.get_nowait())
-        novos, tipo, fim = 0, None, False
-        desde, ouviu_eco, seguidas = 0, False, 0  # desde: blocos ouvidos com ele já falando
-        while not fim:
-            fim = not t.is_alive()  # confere uma última vez depois que termina
-            try:
-                bloco = self._audio.get(timeout=0.1)
-                while True:
-                    ultimos.append(bloco)
-                    novos += 1
-                    desde += 1
-                    bloco = self._audio.get_nowait()
-            except queue.Empty:
-                pass
-            if novos < 5 and not (fim and novos):
+        novos, seguidas, terminou, pessoa = 0, 0, None, False
+        while True:
+            if not t.is_alive():
+                terminou = terminou or time.monotonic()
+                if time.monotonic() - terminou > 0.6:  # o som ainda leva um tempo para chegar ao microfone
+                    break
+            novos += self._receber(ultimos)
+            if novos < 3:
                 continue
             novos = 0
-            audio = np.frombuffer(b"".join(ultimos), np.int16).astype(np.float32)
-            fortes = sum(float(np.sqrt(np.mean(np.frombuffer(b, np.int16).astype(np.float32) ** 2))) > 60
-                         for b in list(ultimos)[-12:])
-            if fortes < 3:
+            limpo = self._sem_eco(ultimos)
+            fortes = self._da_pessoa(limpo, ultimos)
+            if fortes[-10:].sum() < 3:
+                seguidas = 0
                 continue
-            texto = self.whisper.transcrever(audio / 32768.0)
-            if ouvido.eh_eco(texto, dita):
-                ouviu_eco = self._eco = True
-            tipo = ouvido.interrompe(texto, dita, livre, desde >= ultimos.maxlen)
-            if tipo == "respondeu":
-                # Só com fone: nas caixas não dá para separar uma resposta solta do eco.
-                # E duas conferidas seguidas, para um ruído não cortar a fala.
+            texto = self.whisper.transcrever((limpo / 32768.0).astype(np.float32))
+            forte = fortes[-15:].sum() >= 5
+            if ouvido.eh_da_pessoa(texto, dita, forte):
                 seguidas += 1
-                if self._eco or (seguidas < 2 and not fim):
-                    tipo = None
+                if seguidas >= 2 or (forte and len(texto.split()) >= 3):
+                    pessoa = True
+                    break
             else:
                 seguidas = 0
-            if tipo:
-                break
-        if tipo is None and not ouviu_eco:
-            self._eco = False  # falou tudo sem se ouvir: está no fone
         calar.set()
         t.join(2)
-        if tipo in ("chamou", "respondeu"):
-            self._sobra.extend(ultimos)  # a frase pode ainda estar no meio: ouve de novo, inteira
+        if pessoa:
+            fim = time.monotonic() + 0.5  # espera o resto do eco passar, para subtrair também
+            while time.monotonic() < fim:
+                self._receber(ultimos)
+            limpo = self._sem_eco(ultimos)
+            quais = np.flatnonzero(self._da_pessoa(limpo, ultimos))
+            comeco = 0
+            if len(quais):  # só a última fala: antes dela pode haver resto de eco
+                pulos = np.flatnonzero(np.diff(quais) > 6)
+                comeco = max(0, int(quais[pulos[-1] + 1] if len(pulos) else quais[0]) - 3)
+            x = np.clip(limpo[comeco * ouvido.BLOCO:], -32000, 32000).astype(np.int16)
+            self._sobra.extend(x[k:k + ouvido.BLOCO].tobytes() for k in range(0, len(x), ouvido.BLOCO))
             self._interrompido = True
-        else:
-            time.sleep(0.2)  # eco do fim da fala
-            while not self._audio.empty():
-                self._audio.get_nowait()
-        if tipo:
-            log.info("fala interrompida (%s)", tipo)
-        return tipo is not None
+            log.info("fala interrompida")
+        return pessoa
+
+    def _receber(self, ultimos) -> int:
+        novos = 0
+        try:
+            bloco = self._audio.get(timeout=0.1)
+            while True:
+                ultimos.append(bloco)
+                novos += 1
+                bloco = self._audio.get_nowait()
+        except queue.Empty:
+            return novos
+
+    def _sem_eco(self, ultimos):
+        mic = np.frombuffer(b"".join(ultimos), np.int16)
+        return eco.limpar(mic, self.fala.ultimos((len(mic) + eco.ATRASO_MAX) / TAXA))
+
+    @staticmethod
+    def _da_pessoa(limpo, ultimos):
+        """Quais blocos de 0,1 s têm som que não é eco nem o ruído do quarto."""
+        sobra = eco.niveis(limpo)
+        bruto = eco.niveis(np.frombuffer(b"".join(ultimos), np.int16).astype(np.float64))
+        com_som = sobra[bruto > 1]
+        piso = float(np.percentile(com_som, 15)) if len(com_som) else 0.0
+        return (sobra > max(60.0, 2.0 * piso)) & (sobra > 0.45 * bruto)
 
     def atender(self, pedido: str) -> str:
         simples = ouvido.simplificar(pedido)

@@ -1,8 +1,11 @@
 """Voz do assistente (Piper, local): fala as respostas pelo som padrão do Windows."""
 from __future__ import annotations
 
+import collections
 import logging
 import re
+import threading
+import time
 
 import numpy as np
 
@@ -40,6 +43,8 @@ def para_falar(texto: str) -> str:
 class Fala:
     def __init__(self):
         from piper_tts import PiperVoice
+        self.tocado: collections.deque = collections.deque()
+        self.taxa = 22050
         self.voz = PiperVoice.load(garantir_voz_falada())
         list(self.gerar("pronto"))  # aquece: a primeira vez é lenta
 
@@ -52,21 +57,60 @@ class Fala:
     def falar(self, texto: str, volume: float, continuar=lambda: True):
         """Fala e só volta quando termina. Para na hora se continuar() virar falso."""
         import sounddevice as sd
-        saida = None
-        try:
-            for audio, taxa in self.gerar(texto, volume):
-                if saida is None:
-                    saida = sd.OutputStream(samplerate=taxa, channels=1, dtype="int16")
-                    saida.start()
-                for i in range(0, len(audio), taxa // 10):
-                    if not continuar():
-                        saida.abort()
+        fila: list = []
+        acabou = threading.Event()
+        parar = threading.Event()
+        taxa = self.voz.config.sample_rate
+
+        def gerar():  # as próximas frases já ficam prontas enquanto a atual toca
+            try:
+                for audio, _ in self.gerar(texto, volume):
+                    if parar.is_set():
                         return
-                    saida.write(np.ascontiguousarray(audio[i:i + taxa // 10]).reshape(-1, 1))
-            if saida:
-                saida.stop()  # espera tocar o que falta
+                    fila.append(np.ascontiguousarray(audio))
+            except Exception:
+                log.exception("não consegui gerar a fala")
+            finally:
+                acabou.set()
+
+        def tocar(saida, n, _tempo, _estado):
+            saida[:] = 0
+            feito = 0
+            while feito < n and fila:
+                parte = fila[0][:n - feito]
+                saida[feito:feito + len(parte), 0] = parte
+                feito += len(parte)
+                if len(parte) == len(fila[0]):
+                    fila.pop(0)
+                else:
+                    fila[0] = fila[0][len(parte):]
+            self.tocado.append(saida[:, 0].copy())
+
+        self.tocado = collections.deque(maxlen=4000)
+        self.taxa = taxa
+        try:
+            threading.Thread(target=gerar, daemon=True).start()
+            with sd.OutputStream(samplerate=taxa, channels=1, dtype="int16", callback=tocar) as saida:
+                while (fila or not acabou.is_set()) and continuar():
+                    time.sleep(0.03)
+                parar.set()
+                if not continuar():
+                    saida.abort()
         except Exception:
             log.exception("não consegui falar a resposta")
         finally:
-            if saida:
-                saida.close()
+            parar.set()
+
+    def ultimos(self, segundos: float):
+        """O que acabou de sair nas caixas, em 16 kHz (com zeros antes, se falou menos que isso)."""
+        n = int(segundos * self.taxa)
+        partes, total = [], 0
+        for p in reversed(list(self.tocado)):
+            partes.append(p)
+            total += len(p)
+            if total >= n:
+                break
+        x = np.concatenate(partes[::-1]).astype(np.float64)[-n:] if partes else np.zeros(0)
+        x = np.pad(x, (n - len(x), 0))
+        m = int(segundos * 16000)
+        return np.fft.irfft(np.fft.rfft(x)[:m // 2 + 1], m) * m / n
