@@ -29,6 +29,9 @@ Regras:
 - Conte só o que a ferramenta respondeu, com o nome que ela respondeu; se for diferente do pedido, avise.
 - Apagar arquivo ou item selecionado: apertar_teclas com delete. Backspace só apaga letras.
 - Ao digitar o que a pessoa ditou: escreva tudo, sem resumir, com maiúscula e pontuação, mas sem vícios de fala ("tipo", "né", "hã").
+- Lista, tópicos ou "cada item em um parágrafo/linha": um item por linha, sem vírgulas, em uma só chamada de digitar_texto.
+- Acrescentar item ou linha ao texto que você acabou de escrever: acrescentar_linha, só com o que é novo.
+- Corrigir ou reorganizar o texto que você acabou de digitar: apertar_teclas ctrl+z e depois digitar_texto com o texto novo inteiro.
 - Se a ferramenta informar erro, conte o erro; não invente sucesso.
 - Você pode clicar em qualquer item visível: chame clicar_em direto, sem perguntar onde fica.
 - Se não existe ferramenta para o pedido, diga que ainda não consegue fazer isso.
@@ -38,7 +41,14 @@ Regras:
 
 
 def limpar_ditado(texto: str) -> str:
-    """Tira "tipo,", "né", "hã" do que foi ditado e começa frases com maiúscula."""
+    """Tira "tipo,", "né", "hã" do que foi ditado; mantém as linhas."""
+    linhas = [_limpar_linha(l) for l in texto.replace("\\n", "\n").splitlines()]
+    if len(linhas) > 1:
+        linhas = [l[:1].upper() + l[1:] for l in linhas]
+    return "\n".join(linhas).rstrip()
+
+
+def _limpar_linha(texto: str) -> str:
     t = re.sub(r"(?i)(^|[\s,])(?:h[ãa]|ahn?|hum+|né|tipo assim(?=,)|tipo(?=,)|sei lá(?=,))(?=[\s,.!?]|$)", r"\1", texto)
     t = re.sub(r"\s+", " ", t)
     t = re.sub(r"(?:\s*,)+", ",", t)
@@ -66,7 +76,10 @@ def ferramentas(acoes: list[str]) -> list[dict]:
         _f("definir_volume", "Põe o volume em um valor exato, de 0 a 100.", valor={"type": "integer"}),
         _f("ajustar_volume", "Aumenta (positivo) ou diminui (negativo) o volume. Um pouco = 10.",
            diferenca={"type": "integer"}),
-        _f("digitar_texto", "Digita um texto onde o cursor está. Não aperta Enter.", texto=_t("Texto a digitar")),
+        _f("digitar_texto", "Escreve um texto onde o cursor está. Não envia nem aperta Enter no final.",
+           texto=_t("Texto completo. Aceita várias linhas: use quebras de linha para listas, itens e parágrafos")),
+        _f("acrescentar_linha", "Escreve em uma linha nova, abaixo do texto que já está ali.",
+           texto=_t("Só o que é novo, sem repetir o resto")),
         _f("apertar_teclas", "Aperta um atalho de teclado.", teclas=_t("Ex.: ctrl+c, alt+tab, f5, enter")),
         _f("clicar_em", "Clica em um botão, link, aba, menu ou campo visível na janela da frente.",
            nome=_t("Texto do item, como aparece na tela"), tipo=_t("Tipo", enum=["simples", "duplo", "direito"])),
@@ -221,6 +234,8 @@ class Cerebro:
                 return c.volume(int(a["valor"]) / 100)
             if nome == "ajustar_volume":
                 return c.volume(c.midia.volume() + int(a["diferenca"]) / 100)
+            if nome == "acrescentar_linha":
+                return c.digitar("\n" + limpar_ditado(str(a["texto"])).lstrip("\n"))
             if nome == "digitar_texto":
                 return c.digitar(limpar_ditado(str(a["texto"])))
             if nome == "apertar_teclas":

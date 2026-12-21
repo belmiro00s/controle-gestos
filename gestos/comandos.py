@@ -119,6 +119,10 @@ _TECLAS = {"ctrl": Key.ctrl, "control": Key.ctrl, "alt": Key.alt, "shift": Key.s
 _ARRISCADAS = {Key.enter, Key.delete}
 
 
+_TERMINAIS = {"windowsterminal", "cmd", "powershell", "pwsh", "conhost", "openconsole", "mintty", "wsl", "ubuntu",
+              "alacritty", "wezterm-gui", "putty", "code", "cursor"}  # os dois últimos têm terminal dentro
+
+
 class Comandos:
     """Monta a tabela frase -> (texto do aviso, função) e executa."""
 
@@ -430,16 +434,19 @@ class Comandos:
         return f"Volume {self.midia.definir_volume(v):.0%}"
 
     def digitar(self, texto: str) -> str:
-        texto = " ".join(texto.split())  # sem quebras de linha: elas apertariam Enter
+        texto = "\n".join(" ".join(linha.split()) for linha in texto.rstrip().splitlines())
+        if self._exe(_user32.GetForegroundWindow() or 0).lower() in _TERMINAIS:
+            texto = " ".join(texto.split())  # em terminal, uma quebra de linha executa o comando
         if len(texto) > 1:  # cola tudo de uma vez: digitando rápido, alguns programas perdem letras
             copiado = transferencia.guardar()
-            if copiado is not None and transferencia.por_texto(texto):
+            if copiado is not None and transferencia.por_texto(texto.replace("\n", "\r\n")):
                 try:
                     self.apertar((Key.ctrl, "v"))
                     time.sleep(0.8)  # o programa ainda vai ler
                 finally:
                     transferencia.devolver(copiado)
                 return f"Digitei: {texto}"
+        texto = " ".join(texto.split())  # digitada, a quebra de linha apertaria Enter
         janela = _user32.GetForegroundWindow()
         for i, letra in enumerate(texto):
             if _user32.GetForegroundWindow() != janela:
