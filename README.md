@@ -94,8 +94,8 @@ microfone. Se a frase ficar pela metade ("abre o..."), ela espera
 mais 4 s pelo resto.
 
 Quando a IA quer apertar Enter ou Delete, ela espera você dizer "confirma". Com um jogo
-em tela cheia, a IA sai da placa de vídeo e ficam só as frases prontas abaixo. Ela volta quando o jogo
-fecha ou depois de 2 minutos seguidos fora dele.
+em tela cheia, a IA sai da placa de vídeo e ficam só as frases prontas abaixo. Ela só volta quando o
+jogo fecha.
 
 ### Clicar por voz (com o assistente)
 

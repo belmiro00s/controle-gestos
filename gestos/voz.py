@@ -29,7 +29,6 @@ logging.getLogger("faster_whisper").setLevel(logging.WARNING)
 ATIVACAO = "computador"
 TAXA = 16000
 CONFIANCA = 0.7        # mínima da palavra de ativação
-FORA_DO_JOGO_S = 120.0  # fora da tela cheia, com o jogo ainda aberto, até a IA voltar
 JANELA = 35             # blocos (3,5 s) analisados enquanto ele fala
 ESPERA_RESTO_S = 4.0    # quando a frase fica pela metade
 ESPERA_COMANDO_S = 6.0  # depois de "computador" sozinho
@@ -43,18 +42,66 @@ def _tela_cheia() -> bool:
     return estado.value in (2, 3)
 
 
-def _processo_da_frente() -> int:
+# Tela cheia nestes é vídeo ou apresentação, não jogo: a IA volta assim que sair
+_NAO_JOGOS = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "vlc", "mpc-hc64", "mpc-be64", "potplayermini64",
+              "applicationframehost", "video.ui", "microsoft.media.player", "spotify", "netflix", "powerpnt", "explorer",
+              "searchhost", "startmenuexperiencehost", "shellexperiencehost", "lockapp", "claude", "discord", "code",
+              "obs64", "textinputhost", "nvidia overlay", "gamebar", "pythonw", "python"}
+
+
+def _jogo_na_tela(todas: bool = False) -> tuple[int, float] | None:
+    """(processo, quando abriu) do jogo que cobre a tela; todas: olha também as janelas de trás."""
     import ctypes
     from ctypes import wintypes
-    from .comandos import _user32
-    pid = wintypes.DWORD()
-    ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(_user32.GetForegroundWindow() or 0), ctypes.byref(pid))
-    return pid.value
-
-
-def _processo_vivo(pid: int) -> bool:
     import psutil
-    return psutil.pid_exists(pid)
+    u = ctypes.WinDLL("user32")
+    u.GetForegroundWindow.restype = wintypes.HWND
+    u.MonitorFromWindow.restype = wintypes.HANDLE
+    u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    u.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.c_void_p]
+    u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
+    u.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    u.IsWindowVisible.argtypes = [wintypes.HWND]
+
+    class Info(ctypes.Structure):
+        _fields_ = [("n", wintypes.DWORD), ("tela", wintypes.RECT), ("util", wintypes.RECT), ("f", wintypes.DWORD)]
+
+    def ver(h):
+        if not h or not u.IsWindowVisible(h) or u.GetWindowLongW(h, -16) & 0x00C00000 == 0x00C00000 \
+                or u.GetWindowLongW(h, -20) & 0x80:  # com barra de título ou janela auxiliar
+            return None
+        r, i, pid = wintypes.RECT(), Info(n=ctypes.sizeof(Info)), wintypes.DWORD()
+        u.GetWindowRect(h, ctypes.byref(r))
+        u.GetMonitorInfoW(u.MonitorFromWindow(h, 2), ctypes.byref(i))
+        t = i.tela
+        if r.left > t.left or r.top > t.top or r.right < t.right or r.bottom < t.bottom:
+            return None
+        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        try:
+            p = psutil.Process(pid.value)
+            return None if p.name().lower().removesuffix(".exe") in _NAO_JOGOS else (pid.value, p.create_time())
+        except psutil.Error:
+            return None
+    achado = ver(u.GetForegroundWindow())
+    if achado or not todas:
+        return achado
+    lista = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, _):
+        lista.append(h)
+        return True
+    u.EnumWindows(cb, 0)
+    return next((a for a in map(ver, lista) if a), None)
+
+
+def _aberto(jogo: tuple[int, float]) -> bool:
+    import psutil
+    try:  # a hora de abertura evita confundir com outro programa que reusou o número
+        return psutil.Process(jogo[0]).create_time() == jogo[1]
+    except psutil.Error:
+        return False
 
 
 def microfones() -> dict[str, int]:
@@ -104,8 +151,7 @@ class Voz(threading.Thread):
         self._tem_ia: bool | None = None
         self._cheia_desde: float | None = None
         self._limpou = False
-        self._jogo = 0  # processo do jogo em tela cheia
-        self._fora_desde: float | None = None
+        self._jogo = None  # (processo, abertura) do jogo; () = nenhum; None = ainda não olhou
 
     # --- comandos (chamados de outras threads) ----------------------------
     def alternar(self):
@@ -156,27 +202,25 @@ class Voz(threading.Thread):
 
     # --- assistente (Whisper + IA) ------------------------------------------
     def _em_jogo(self) -> bool:
-        """Com um jogo em tela cheia, a placa de vídeo é dele.
+        """Com um jogo aberto, a placa de vídeo é dele: a IA só volta quando ele fechar.
 
-        Sair um instante (Alt+Tab, menu Iniciar) não traz a IA de volta: recarregar
-        trava o jogo. Ela volta quando ele fecha ou após 2 min seguidos fora dele."""
+        Vídeo em tela cheia também tira a IA, mas ela volta ao sair da tela cheia."""
         agora = time.monotonic()
-        if _tela_cheia():
-            if self._cheia_desde is None:
-                # Abrindo o app com o jogo já na tela: nem carrega
-                self._cheia_desde = agora if self.whisper else agora - 10
-            if self._jogo or agora - self._cheia_desde > 5:
-                self._jogo, self._fora_desde = _processo_da_frente() or self._jogo, None
-                return True
-            return False
-        self._cheia_desde = None
-        if not self._jogo:
-            return False
-        self._fora_desde = self._fora_desde or agora
-        if _processo_vivo(self._jogo) and agora - self._fora_desde < FORA_DO_JOGO_S:
+        if self._jogo and _aberto(self._jogo):
             return True
-        self._jogo, self._fora_desde = 0, None
-        return False
+        if self._jogo is None and not self.whisper:  # abrindo o app com um jogo já aberto: nem carrega
+            self._jogo = _jogo_na_tela(True) or ()
+            if self._jogo:
+                return True
+        self._jogo = ()
+        if not _tela_cheia():
+            self._cheia_desde = None
+            return False
+        self._cheia_desde = self._cheia_desde or agora
+        if agora - self._cheia_desde <= 5:
+            return False
+        self._jogo = _jogo_na_tela() or ()
+        return True
 
     def _quer_ia(self) -> bool:
         if not self.cfg["assistente"] or self._em_jogo():
