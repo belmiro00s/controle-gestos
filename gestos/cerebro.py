@@ -163,6 +163,14 @@ def _escolhendo_na_tela(comandos) -> bool:
     return comandos.tela is not None and comandos.tela.modo is not None
 
 
+def descarregar(cfg: dict):
+    """Tira o modelo da placa de vídeo."""
+    try:
+        _pedir("/api/generate", {"model": cfg["modelo_ia"], "keep_alive": 0}, 10)
+    except OSError:
+        pass
+
+
 class Cerebro:
     def __init__(self, cfg: dict, comandos, continuar=lambda: True, avisar=lambda texto: None):
         self.cfg, self.comandos, self.continuar, self.avisar = cfg, comandos, continuar, avisar
@@ -192,10 +200,7 @@ class Cerebro:
         self._conversar([{"role": "system", "content": INSTRUCOES}, {"role": "user", "content": "oi"}], 1, 300)  # num HD lento a 1ª carga demora
 
     def descarregar(self):
-        try:
-            _pedir("/api/generate", {"model": self.cfg["modelo_ia"], "keep_alive": 0}, 10)
-        except OSError:
-            pass
+        descarregar(self.cfg)
 
     def _conversar(self, mensagens, limite=300, espera=60):
         try:

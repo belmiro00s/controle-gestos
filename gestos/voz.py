@@ -20,7 +20,7 @@ import time
 import numpy as np
 
 from . import eco, ouvido
-from .cerebro import Cerebro, SemIA, hora_ou_data
+from .cerebro import Cerebro, SemIA, descarregar, hora_ou_data
 from .comandos import Comandos, listar_programas
 from .modelo import garantir_modelo_voz
 
@@ -103,6 +103,7 @@ class Voz(threading.Thread):
         self._mic_ruim = ""
         self._tem_ia: bool | None = None
         self._cheia_desde: float | None = None
+        self._limpou = False
         self._jogo = 0  # processo do jogo em tela cheia
         self._fora_desde: float | None = None
 
@@ -220,6 +221,9 @@ class Voz(threading.Thread):
             self.whisper = self.cerebro = None
             import gc
             gc.collect()
+        elif self._jogo and not self._limpou:  # o app abriu com o jogo na tela: a IA pode ter ficado carregada
+            descarregar(self.cfg)
+        self._limpou = True
 
     def tratar_fala(self, audio, agora: float, final: bool = False):
         if self._meio and not final:  # continuação da frase que ficou pela metade
