@@ -9,6 +9,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -29,6 +30,7 @@ Regras:
 - Apagar arquivo ou item selecionado: apertar_teclas com delete. Backspace só apaga letras.
 - Se a ferramenta informar erro, conte o erro; não invente sucesso.
 - Se não existe ferramenta para o pedido, diga que ainda não consegue fazer isso.
+- Você sabe a hora e a data: elas vêm no começo de cada pedido, em "Relógio do PC". Use-as; nunca diga que não tem acesso.
 - Perguntas de conhecimento: responda direto. Se depender de informação atual (notícias, clima, preços), use pesquisar.
 - Resposta final com no máximo 2 frases curtas, sem listas, sem emojis, sem markdown."""
 
@@ -62,6 +64,18 @@ def ferramentas(acoes: list[str]) -> list[dict]:
 
 BUSCAS = {"google": "https://www.google.com/search?q=", "youtube": "https://www.youtube.com/results?search_query=",
           "maps": "https://www.google.com/maps/search/"}
+
+
+def hora_ou_data(simples: str) -> str | None:
+    """Responde na hora, pelo relógio do PC, às perguntas comuns de hora e data."""
+    d = datetime.datetime.now()
+    if re.fullmatch(r"(me )?(diz |diga |fala |sabe |sabe me dizer |qual e |qual )?(a |as )?"
+                    r"(que )?horas?( (sao|e|agora|tem|certa))*( (por favor|ai))?", simples):
+        return f"{'É' if d.hour in (0, 1) else 'São'} {d:%H:%M}"
+    if re.fullmatch(r"(que dia (e|da semana e)( hoje)?|que dia da semana e hoje|(qual e |qual )?(a )?data( de hoje)?|"
+                    r"hoje e que dia)", simples):
+        return f"Hoje é {_DIAS[d.weekday()]}, {d:%d/%m/%Y}"
+    return None
 
 
 class SemIA(RuntimeError):
@@ -131,7 +145,7 @@ class Cerebro:
         if agora - self.ultima > 120:
             self.historico = []  # conversa nova
         d = datetime.datetime.now()
-        contexto = f"[{_DIAS[d.weekday()]}, {d:%d/%m/%Y}, {d:%H:%M}] "
+        contexto = f"Relógio do PC: {d:%H:%M}, {_DIAS[d.weekday()]}, {d:%d/%m/%Y}.\nPedido: "
         novas = [{"role": "user", "content": contexto + texto}]
         feitas: list[str] = []
         resposta = ""

@@ -16,7 +16,7 @@ import threading
 import time
 
 from . import ouvido
-from .cerebro import Cerebro, SemIA
+from .cerebro import Cerebro, SemIA, hora_ou_data
 from .comandos import Comandos, listar_programas
 from .modelo import garantir_modelo_voz
 
@@ -195,6 +195,9 @@ class Voz(threading.Thread):
             if self.cerebro:
                 self.cerebro.anotar(pedido, resposta)
             return resposta
+        relogio = hora_ou_data(simples)
+        if relogio:
+            return relogio
         if not self.cerebro:
             return "Não entendi"
         try:
