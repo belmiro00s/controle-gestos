@@ -31,13 +31,17 @@ Regras:
 - Ao digitar o que a pessoa ditou: escreva tudo, sem resumir, com maiúscula e pontuação, mas sem vícios de fala ("tipo", "né", "hã").
 - Lista, tópicos ou "cada item em um parágrafo/linha": um item por linha, sem vírgulas, em uma só chamada de digitar_texto.
 - Acrescentar item ou linha ao texto que você acabou de escrever: acrescentar_linha, só com o que é novo.
-- Corrigir ou reorganizar o texto que você acabou de digitar: apertar_teclas ctrl+z e depois digitar_texto com o texto novo inteiro.
+- Corrigir ou reorganizar o texto que você acabou de escrever (ex.: "coloca cada item em um parágrafo"): reescrever_texto, com o texto novo inteiro.
 - Se a ferramenta informar erro, conte o erro; não invente sucesso.
 - Você pode clicar em qualquer item visível: chame clicar_em direto, sem perguntar onde fica.
 - Se não existe ferramenta para o pedido, diga que ainda não consegue fazer isso.
 - Você sabe a hora e a data: elas vêm no começo de cada pedido, em "Relógio do PC". Use-as; nunca diga que não tem acesso.
 - Perguntas de conhecimento: responda direto. Se depender de informação atual (notícias, clima, preços), use pesquisar.
 - Resposta final com no máximo 2 frases curtas, sem listas, sem emojis, sem markdown."""
+
+
+_ESCREVER = re.compile(r"(?i)\W*(?:(?:e|agora|a[ií]|por favor)\W+)*(?:escrev[ea]|anot[ae]|digit[ae])\b"
+                       r"(?!.*\b(?:de novo|em vez|no lugar|corrig|parágrafo|tópico|separad))")
 
 
 def limpar_ditado(texto: str) -> str:
@@ -80,6 +84,8 @@ def ferramentas(acoes: list[str]) -> list[dict]:
            texto=_t("Texto completo. Aceita várias linhas: use quebras de linha para listas, itens e parágrafos")),
         _f("acrescentar_linha", "Escreve em uma linha nova, abaixo do texto que já está ali.",
            texto=_t("Só o que é novo, sem repetir o resto")),
+        _f("reescrever_texto", "Troca o texto que você acabou de escrever por uma versão corrigida ou reorganizada.",
+           texto=_t("O texto novo inteiro, com quebras de linha se for lista")),
         _f("apertar_teclas", "Aperta um atalho de teclado.", teclas=_t("Ex.: ctrl+c, alt+tab, f5, enter")),
         _f("clicar_em", "Clica em um botão, link, aba, menu ou campo visível na janela da frente.",
            nome=_t("Texto do item, como aparece na tela"), tipo=_t("Tipo", enum=["simples", "duplo", "direito"])),
@@ -170,11 +176,15 @@ class Cerebro:
 
     # --- pedido ---------------------------------------------------------------
     def pedir(self, texto: str) -> str:
+        self._pedido = texto
         agora = time.monotonic()
         if agora - self.ultima > 120:
             self.historico = []  # conversa nova
         d = datetime.datetime.now()
-        contexto = f"Relógio do PC: {d:%H:%M}, {_DIAS[d.weekday()]}, {d:%d/%m/%Y}.\nPedido: "
+        contexto = f"Relógio do PC: {d:%H:%M}, {_DIAS[d.weekday()]}, {d:%d/%m/%Y}.\n"
+        if nota := self.comandos.nota_atual():
+            contexto += f"Texto que você escreveu e está na tela agora (use este, não o de antes):\n{nota}\n"
+        contexto += "Pedido: "
         novas = [{"role": "user", "content": contexto + texto}]
         feitas: list[str] = []
         resposta = ""
@@ -235,9 +245,13 @@ class Cerebro:
             if nome == "ajustar_volume":
                 return c.volume(c.midia.volume() + int(a["diferenca"]) / 100)
             if nome == "acrescentar_linha":
-                return c.digitar("\n" + limpar_ditado(str(a["texto"])).lstrip("\n"))
+                return c.acrescentar(limpar_ditado(str(a["texto"])).lstrip("\n"))
+            if nome == "reescrever_texto" and _ESCREVER.match(self._pedido):
+                return c.escrever(limpar_ditado(str(a["texto"])))  # pedido novo nunca troca o que já está escrito
+            if nome == "reescrever_texto":
+                return c.reescrever(limpar_ditado(str(a["texto"])), self._pedido)
             if nome == "digitar_texto":
-                return c.digitar(limpar_ditado(str(a["texto"])))
+                return c.escrever(limpar_ditado(str(a["texto"])))
             if nome == "apertar_teclas":
                 teclas = c.ler_teclas(str(a["teclas"]))
                 if teclas is None:

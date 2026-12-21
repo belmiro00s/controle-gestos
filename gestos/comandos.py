@@ -131,6 +131,9 @@ class Comandos:
         self.midia = ControleMidia(cfg["passo_volume"])
         self.programas = programas
         self.pendente: tuple[str, object] | None = None  # ação esperando "confirma"
+        self._tirados: set[str] = set()  # itens que a pessoa mandou tirar da nota
+        self._texto = ""  # o que ele escreveu na última nota
+        self._escrito = (0, 0, 0.0)  # janela, quantas colagens e quando: para poder reescrever
         self.tela = None  # clique por voz (gestos/tela.py)
         self.tabela: dict[str, tuple[str, object]] = {}
         self._programas()
@@ -433,7 +436,54 @@ class Comandos:
     def volume(self, v: float) -> str:
         return f"Volume {self.midia.definir_volume(v):.0%}"
 
+    def acrescentar(self, texto: str) -> str:
+        vezes = self._escrito[1] if self._escrito[0] == _user32.GetForegroundWindow() else 0
+        antes, tirados = self._texto if vezes else "", self._tirados if vezes else set()
+        r = self.digitar("\n" + texto)
+        self._tirados = tirados - {_sem_acento(l.strip(" -•*.,")) for l in texto.splitlines()}
+        self._escrito = (self._escrito[0], vezes + 1, self._escrito[2])
+        self._texto = f"{antes}\n{texto}".strip()
+        return r if r.startswith("Erro") else f"Acrescentei. O texto inteiro agora é:\n{self._texto}"
+
+    def escrever(self, texto: str) -> str:
+        """Texto novo: em editor de texto onde ele acabou de escrever, vai para a linha de baixo."""
+        janela, vezes, quando = self._escrito
+        if vezes and janela == _user32.GetForegroundWindow() and time.monotonic() - quando < 300 \
+                and self._exe(janela).lower() in ("notepad", "notepad++", "winword", "wordpad"):
+            return self.acrescentar(texto)
+        return self.digitar(texto)
+
+    def nota_atual(self) -> str:
+        janela, vezes, quando = self._escrito
+        recente = vezes and janela == _user32.GetForegroundWindow() and time.monotonic() - quando < 300
+        return self._texto[:3000] if recente else ""
+
+    def reescrever(self, texto: str, pedido: str = "") -> str:
+        """Desfaz o que ele mesmo escreveu por último nesta janela e escreve o texto novo."""
+        janela, vezes, quando = self._escrito
+        if not vezes or janela != _user32.GetForegroundWindow() or time.monotonic() - quando > 300:
+            return "Erro: não fui eu que escrevi por último nesta janela, então não mexi no texto"
+        # A IA às vezes traz de volta um item já tirado: só volta se a pessoa falou dele agora
+        def item(linha):
+            return _sem_acento(linha.strip(" -•*.,"))
+        falado = _sem_acento(pedido)
+        linhas = [l for l in texto.splitlines() if item(l) not in self._tirados or item(l) in falado]
+        texto = "\n".join(linhas)
+        novas, velhas = {item(l) for l in linhas}, {item(l) for l in self._texto.splitlines()}
+        if len(velhas) > 1:
+            self._tirados = (self._tirados | (velhas - novas)) - novas - {""}
+        tirados = self._tirados
+        for _ in range(vezes):
+            self.apertar((Key.ctrl, "z"))
+            time.sleep(0.15)
+        r = self.digitar(texto)
+        self._tirados = tirados
+        return r if r.startswith("Erro") else f"Reescrevi. O texto inteiro agora é:\n{texto}"
+
     def digitar(self, texto: str) -> str:
+        self._escrito = (_user32.GetForegroundWindow(), 1, time.monotonic())
+        self._texto = texto.strip()
+        self._tirados = set()
         texto = "\n".join(" ".join(linha.split()) for linha in texto.rstrip().splitlines())
         if self._exe(_user32.GetForegroundWindow() or 0).lower() in _TERMINAIS:
             texto = " ".join(texto.split())  # em terminal, uma quebra de linha executa o comando
