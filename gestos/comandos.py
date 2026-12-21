@@ -385,7 +385,8 @@ class Comandos:
             return f"Erro: não achei o programa {falado}"
         antes = _user32.GetForegroundWindow()
         self._abrir(nome)
-        if self._esperar_janela(antes):
+        ja_na_frente = antes in self._janelas_de(nome)
+        if self._esperar_janela(antes, 1.0 if ja_na_frente else 5.0) or ja_na_frente:
             return f"Abri {nome}"
         return f"Mandei abrir {nome}, mas a janela ainda não apareceu"
 
@@ -429,7 +430,12 @@ class Comandos:
 
     def digitar(self, texto: str) -> str:
         texto = " ".join(texto.split())  # sem quebras de linha: elas apertariam Enter
-        self.teclado.type(texto)
+        janela = _user32.GetForegroundWindow()
+        for i, letra in enumerate(texto):
+            if _user32.GetForegroundWindow() != janela:
+                return f"Erro: a janela mudou e parei de escrever. Só saiu: {texto[:i]}"
+            self.teclado.type(letra)
+            time.sleep(0.02)  # rápido demais, o Bloco de Notas troca acentos por "!"
         return f"Digitei: {texto}"
 
     @staticmethod
