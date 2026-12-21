@@ -86,6 +86,9 @@ a usar o Whisper e uma IA que roda no seu PC, pelo Ollama, e entende frases livr
 - "computador, abre o bloco de notas e escreve: comprar pão"
 - "computador, que horas são?"
 
+Ela responde em voz alta (dá para desligar em Configurações → Voz). Nos comandos rápidos,
+como "pausa", só aparece o aviso.
+
 Quando a IA quer apertar Enter ou Delete, ela espera você dizer "confirma". Com um jogo
 em tela cheia, a IA sai da placa de vídeo e ficam só as frases prontas abaixo.
 

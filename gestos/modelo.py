@@ -14,6 +14,8 @@ URL_VOZ = f"https://alphacephei.com/vosk/models/{NOME_VOZ}.zip"
 PASTA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modelos")
 CAMINHO_MODELO = os.path.join(PASTA, "gesture_recognizer.task")
 CAMINHO_VOZ = os.path.join(PASTA, NOME_VOZ)
+NOME_FALA = "pt_BR-faber-medium"
+URL_FALA = "https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium/"
 REPO_WHISPER = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
 CAMINHO_WHISPER = os.path.join(PASTA, "whisper-turbo")
 
@@ -60,9 +62,22 @@ def garantir_whisper() -> str:
     return CAMINHO_WHISPER
 
 
+def garantir_voz_falada() -> str:
+    """Voz brasileira do Piper que lê as respostas."""
+    caminho = os.path.join(PASTA, "voz-faber", f"{NOME_FALA}.onnx")
+    os.makedirs(os.path.dirname(caminho), exist_ok=True)
+    for destino in (caminho + ".json", caminho):
+        if not os.path.isfile(destino):
+            _dizer("Baixando a voz das respostas (cerca de 60 MB)...")
+            urllib.request.urlretrieve(URL_FALA + os.path.basename(destino), destino + ".baixando")
+            os.replace(destino + ".baixando", destino)
+    return caminho
+
+
 if __name__ == "__main__":
     if "--ia" in sys.argv:
         garantir_whisper()
+        garantir_voz_falada()
     else:
         garantir_modelo()
         garantir_modelo_voz()

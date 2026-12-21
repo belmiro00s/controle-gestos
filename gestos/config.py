@@ -51,6 +51,8 @@ PADRAO = {
     "deslizar_tempo_s": 0.5,      # ...dentro deste tempo
     "voz": False,                 # controle por voz ("computador, abre o navegador")
     "assistente": True,           # usa Whisper + IA local quando instalados (instalar_ia.bat)
+    "falar_respostas": True,      # o assistente responde em voz alta
+    "volume_fala": 0.8,
     "modelo_ia": "qwen3.5:9b",
     "microfone": "",              # nome do microfone da voz (vazio = padrão do Windows)
     "som": True,

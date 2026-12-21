@@ -70,6 +70,8 @@ class Voz(threading.Thread):
         self._armado_ate = 0.0
         self.whisper: ouvido.Whisper | None = None
         self.cerebro: Cerebro | None = None
+        self.fala = None  # voz das respostas (Piper)
+        self._em_silencio = False
         self._tem_ia: bool | None = None
         self._cheia_desde: float | None = None
 
@@ -149,6 +151,12 @@ class Voz(threading.Thread):
         else:
             log.warning("IA local indisponível: só as frases prontas")
             self.cerebro = None
+        if self.fala is None:
+            try:
+                from .fala import Fala
+                self.fala = Fala()
+            except Exception:
+                log.exception("sem a voz das respostas: só o aviso escrito")
         self._rapidas = {ouvido.simplificar(f): f for f in self.comandos.tabela}
         log.info("assistente pronto (IA: %s)", bool(self.cerebro))
 
@@ -177,6 +185,10 @@ class Voz(threading.Thread):
         self.aviso.mostrar_voz(f'"{pedido}"', "...", 20)
         resposta = self.atender(pedido)
         self.aviso.mostrar_voz(f'"{pedido}"', resposta, min(12.0, 4 + len(resposta) / 18))
+        if self.fala and self.cfg["falar_respostas"] and not self._em_silencio:
+            # O microfone é ignorado enquanto fala (o que chegar é descartado em _ouvir)
+            self.fala.falar(resposta, self.cfg["volume_fala"], self._ativa)
+            time.sleep(0.3)  # eco do fim da fala
         if self.cerebro and self.cerebro.pendente:
             self._armado_ate = time.monotonic() + 15
         elif resposta.rstrip().endswith("?"):  # perguntou algo: a resposta não precisa de "computador"
@@ -184,6 +196,7 @@ class Voz(threading.Thread):
 
     def atender(self, pedido: str) -> str:
         simples = ouvido.simplificar(pedido)
+        self._em_silencio = False
         if self.cerebro and self.cerebro.pendente:
             if simples in ("confirma", "confirmo", "sim", "pode", "confirmar"):
                 return self.cerebro.confirmar()
@@ -194,6 +207,8 @@ class Voz(threading.Thread):
             resposta = self.comandos.executar(self._rapidas[simples])
             if self.cerebro:
                 self.cerebro.anotar(pedido, resposta)
+            # Comando rápido não fala, a não ser que algo tenha dado errado
+            self._em_silencio = not resposta.startswith(("Não ", "Nenhuma "))
             return resposta
         relogio = hora_ou_data(simples)
         if relogio:
