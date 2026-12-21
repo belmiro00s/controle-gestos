@@ -1,4 +1,8 @@
-"""Controle por voz, 100% local (Vosk): "computador, abre o navegador".
+"""Controle por voz, 100% local: "computador, abre o navegador".
+
+Dois motores: o assistente (Whisper + IA local, precisa de placa NVIDIA e do
+instalar_ia.bat) e o simples (Vosk, só as frases da lista, em qualquer PC). Com
+um jogo em tela cheia o assistente sai da placa de vídeo e fica o simples.
 
 O áudio vive só na memória durante o reconhecimento: nada é gravado nem
 enviado. Sem a palavra de ativação, nada é executado.
@@ -11,6 +15,8 @@ import queue
 import threading
 import time
 
+from . import ouvido
+from .cerebro import Cerebro, SemIA
 from .comandos import Comandos, listar_programas
 from .modelo import garantir_modelo_voz
 
@@ -19,6 +25,14 @@ ATIVACAO = "computador"
 TAXA = 16000
 CONFIANCA = 0.7        # mínima da palavra de ativação
 ESPERA_COMANDO_S = 6.0  # depois de "computador" sozinho
+
+
+def _tela_cheia() -> bool:
+    """Jogo em tela cheia exclusiva ou programa cobrindo a tela toda?"""
+    import ctypes
+    estado = ctypes.c_int()
+    ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(estado))
+    return estado.value in (2, 3)
 
 
 def microfones() -> dict[str, int]:
@@ -54,6 +68,10 @@ class Voz(threading.Thread):
         self._modelo = None
         self.comandos: Comandos | None = None
         self._armado_ate = 0.0
+        self.whisper: ouvido.Whisper | None = None
+        self.cerebro: Cerebro | None = None
+        self._tem_ia: bool | None = None
+        self._cheia_desde: float | None = None
 
     # --- comandos (chamados de outras threads) ----------------------------
     def alternar(self):
@@ -85,7 +103,11 @@ class Voz(threading.Thread):
                 self._parar.wait(0.2)
                 continue
             try:
-                self._preparar()
+                if self._quer_ia():
+                    self._preparar_ia()
+                else:
+                    self._soltar_ia()
+                    self._preparar()
                 self._ouvir()
             except ImportError:
                 log.exception("bibliotecas de voz ausentes")
@@ -98,6 +120,101 @@ class Voz(threading.Thread):
                     self.aviso.mostrar_voz("", "Sem microfone ou erro na voz. Tentando de novo...", 4)
                 self._parar.wait(5)
 
+    # --- assistente (Whisper + IA) ------------------------------------------
+    def _em_jogo(self) -> bool:
+        if not _tela_cheia():
+            self._cheia_desde = None
+            return False
+        self._cheia_desde = self._cheia_desde or time.monotonic()
+        return time.monotonic() - self._cheia_desde > 5
+
+    def _quer_ia(self) -> bool:
+        if not self.cfg["assistente"] or self._em_jogo():
+            return False
+        if self._tem_ia is None:
+            self._tem_ia = ouvido.disponivel()
+        return self._tem_ia
+
+    def _preparar_ia(self):
+        if self.whisper:
+            return
+        self.aviso.mostrar_voz("", "Preparando o assistente...", 30)
+        if self.comandos is None:
+            self._criar_comandos()
+        self.whisper = ouvido.Whisper()
+        self.cerebro = Cerebro(self.cfg, self.comandos, self._ativa,
+                               lambda texto: self.aviso.mostrar_voz("", texto, 6))
+        if self.cerebro.preparar():
+            self.cerebro.carregar()
+        else:
+            log.warning("IA local indisponível: só as frases prontas")
+            self.cerebro = None
+        self._rapidas = {ouvido.simplificar(f): f for f in self.comandos.tabela}
+        log.info("assistente pronto (IA: %s)", bool(self.cerebro))
+
+    def _soltar_ia(self):
+        if self.whisper:
+            log.info("assistente fora da placa de vídeo")
+            if self.cerebro:
+                self.cerebro.descarregar()
+            self.whisper = self.cerebro = None
+            import gc
+            gc.collect()
+
+    def tratar_fala(self, audio, agora: float):
+        texto = self.whisper.transcrever(audio)
+        if not texto:
+            return
+        pedido = ouvido.separar_ativacao(texto)
+        if pedido is None:
+            if agora >= self._armado_ate:
+                return
+            pedido = texto
+        if not ouvido.simplificar(pedido):
+            self._armar(agora)
+            return
+        self._armado_ate = 0.0
+        self.aviso.mostrar_voz(f'"{pedido}"', "...", 20)
+        resposta = self.atender(pedido)
+        self.aviso.mostrar_voz(f'"{pedido}"', resposta, min(12.0, 4 + len(resposta) / 18))
+        if self.cerebro and self.cerebro.pendente:
+            self._armado_ate = time.monotonic() + 15
+        elif resposta.rstrip().endswith("?"):  # perguntou algo: a resposta não precisa de "computador"
+            self._armado_ate = time.monotonic() + 10
+
+    def atender(self, pedido: str) -> str:
+        simples = ouvido.simplificar(pedido)
+        if self.cerebro and self.cerebro.pendente:
+            if simples in ("confirma", "confirmo", "sim", "pode", "confirmar"):
+                return self.cerebro.confirmar()
+            self.cerebro.pendente = None
+            if simples in ("cancela", "cancelar", "nao", "deixa"):
+                return "Cancelado"
+        if simples in self._rapidas:  # frase pronta: na hora, sem a IA
+            resposta = self.comandos.executar(self._rapidas[simples])
+            if self.cerebro:
+                self.cerebro.anotar(pedido, resposta)
+            return resposta
+        if not self.cerebro:
+            return "Não entendi"
+        try:
+            return self.cerebro.pedir(pedido)
+        except SemIA:
+            log.exception("IA local não respondeu")
+            return "A IA local não respondeu. Tente de novo"
+
+    def _armar(self, agora: float):
+        self._armado_ate = agora + ESPERA_COMANDO_S
+        if self.cfg["som"]:
+            from . import som
+            som.tocar("midia")
+        self.aviso.mostrar_voz("", "Pode falar...", ESPERA_COMANDO_S)
+
+    def _criar_comandos(self):
+        self.comandos = Comandos(self.cfg, listar_programas(), lambda: self.definir(False),
+                                 self.servico.desligar_emergencia)
+
+    # --- simples (Vosk) -------------------------------------------------------
     def _preparar(self):
         if self._modelo is not None:
             return
@@ -105,8 +222,8 @@ class Voz(threading.Thread):
         vosk.SetLogLevel(-1)
         self.aviso.mostrar_voz("", "Preparando a voz...", 10)
         modelo = vosk.Model(garantir_modelo_voz())
-        self.comandos = Comandos(self.cfg, listar_programas(), lambda: self.definir(False),
-                                 self.servico.desligar_emergencia)
+        if self.comandos is None:
+            self._criar_comandos()
         # Só ficam as frases em que o modelo conhece todas as palavras
         conhecidas: dict[str, bool] = {}
 
@@ -137,7 +254,10 @@ class Voz(threading.Thread):
                 pass
         sd._terminate()  # reabre a lista de microfones (pode ter plugado outro)
         sd._initialize()
-        rec = self.novo_reconhecedor()
+        com_ia = self.whisper is not None
+        falas = ouvido.Falas()
+        rec = None if com_ia else self.novo_reconhecedor()
+        conferir = time.monotonic() + 2
         escolhido = self.cfg["microfone"]
         numero = microfones().get(escolhido) if escolhido else None
         inicio = 'Ouvindo. Diga "computador" e o comando'
@@ -152,6 +272,21 @@ class Voz(threading.Thread):
                     bloco = audio.get(timeout=2)
                 except queue.Empty:
                     raise RuntimeError("o microfone parou de responder")
+                if time.monotonic() >= conferir and not falas.falando:
+                    conferir = time.monotonic() + 2
+                    if self._quer_ia() != com_ia:
+                        return  # entrou ou saiu de um jogo: troca de motor
+                if com_ia:
+                    antes = falas.falando
+                    fala = falas.bloco(bloco)
+                    if falas.falando and not antes and time.monotonic() < self._armado_ate:
+                        self._armado_ate += 15  # já começou a falar: não perde o prazo no meio
+                    if fala is not None:
+                        self.tratar_fala(fala, time.monotonic())
+                        while not audio.empty():  # o que chegou enquanto trabalhava é velho
+                            audio.get_nowait()
+                        falas.zerar()
+                    continue
                 if rec.AcceptWaveform(bloco):
                     self.tratar(json.loads(rec.Result()), time.monotonic())
 
@@ -160,11 +295,7 @@ class Voz(threading.Thread):
         if tipo == "nada":
             return
         if tipo == "ativou":
-            self._armado_ate = agora + ESPERA_COMANDO_S
-            if self.cfg["som"]:
-                from . import som
-                som.tocar("midia")
-            self.aviso.mostrar_voz("", "Pode falar...", ESPERA_COMANDO_S)
+            self._armar(agora)
             return
         self._armado_ate = 0.0
         texto = self.comandos.executar(frase)

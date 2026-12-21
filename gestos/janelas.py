@@ -128,6 +128,7 @@ class JanelaConfig:
         self._check(voz, "Controle por voz", "voz")
         linha = ttk.Frame(voz)
         linha.pack(anchor="w", pady=3)
+        self._check(voz, "Assistente com IA local (entende frases livres; precisa do instalar_ia.bat)", "assistente")
         ttk.Label(linha, text="Microfone").pack(side="left")
         try:
             from .voz import microfones

@@ -14,6 +14,8 @@ URL_VOZ = f"https://alphacephei.com/vosk/models/{NOME_VOZ}.zip"
 PASTA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modelos")
 CAMINHO_MODELO = os.path.join(PASTA, "gesture_recognizer.task")
 CAMINHO_VOZ = os.path.join(PASTA, NOME_VOZ)
+REPO_WHISPER = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+CAMINHO_WHISPER = os.path.join(PASTA, "whisper-turbo")
 
 
 def _dizer(texto):
@@ -50,6 +52,17 @@ def garantir_modelo_voz() -> str:
     return CAMINHO_VOZ
 
 
+def garantir_whisper() -> str:
+    if not os.path.isfile(os.path.join(CAMINHO_WHISPER, "model.bin")):
+        from huggingface_hub import snapshot_download
+        _dizer("Baixando o Whisper (cerca de 1,6 GB)...")
+        snapshot_download(REPO_WHISPER, local_dir=CAMINHO_WHISPER)
+    return CAMINHO_WHISPER
+
+
 if __name__ == "__main__":
-    garantir_modelo()
-    garantir_modelo_voz()
+    if "--ia" in sys.argv:
+        garantir_whisper()
+    else:
+        garantir_modelo()
+        garantir_modelo_voz()

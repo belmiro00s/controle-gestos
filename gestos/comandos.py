@@ -5,11 +5,13 @@ Só frases desta lista são executadas; qualquer outra coisa é ignorada.
 from __future__ import annotations
 
 import ctypes
+import difflib
 import json
 import logging
 import os
 import re
 import subprocess
+import time
 import unicodedata
 from ctypes import wintypes
 
@@ -103,6 +105,17 @@ def _achar_programa(alvo: str, programas: dict[str, str]) -> str | None:
     opcoes = [_sem_acento(a) for a in alvo.split("|")]
     achados = [n for n in programas if any(re.search(rf"\b{re.escape(a)}\b", _sem_acento(n)) for a in opcoes)]
     return min(achados, key=lambda n: (_sem_acento(n) not in opcoes, len(n)), default=None)
+
+
+# Teclas que a IA pode apertar. Enter e Delete enviam ou apagam coisas: pedem "confirma".
+_TECLAS = {"ctrl": Key.ctrl, "control": Key.ctrl, "alt": Key.alt, "shift": Key.shift, "win": Key.cmd,
+           "windows": Key.cmd, "enter": Key.enter, "esc": Key.esc, "escape": Key.esc, "tab": Key.tab,
+           "space": Key.space, "espaço": Key.space, "backspace": Key.backspace, "delete": Key.delete,
+           "del": Key.delete, "up": Key.up, "down": Key.down, "left": Key.left, "right": Key.right,
+           "cima": Key.up, "baixo": Key.down, "esquerda": Key.left, "direita": Key.right,
+           "home": Key.home, "end": Key.end, "pageup": Key.page_up, "pagedown": Key.page_down,
+           "printscreen": Key.print_screen, **{f"f{i}": getattr(Key, f"f{i}") for i in range(1, 13)}}
+_ARRISCADAS = {Key.enter, Key.delete}
 
 
 class Comandos:
@@ -223,7 +236,7 @@ class Comandos:
         self._add("Janela minimizada", mostrar(SW_MINIMIZE), "minimiza", "minimizar", "minimiza a janela")
         self._add("Janela maximizada", mostrar(SW_MAXIMIZE), "maximiza", "maximizar", "maximiza a janela")
         self._add("Janela restaurada", mostrar(SW_RESTORE), "restaura", "restaurar", "restaura a janela")
-        self._atalho("Área de trabalho", (Key.cmd, "d"), "minimiza tudo", "minimizar tudo", "área de trabalho")
+        self._atalho("Minimizar todas as janelas", (Key.cmd, "d"), "minimiza tudo", "minimizar tudo", "área de trabalho")
         self._atalho("Trocou de janela", (Key.alt, Key.tab), "troca de janela", "trocar de janela")
         self._atalho("Janela à esquerda", (Key.cmd, Key.left), "janela para a esquerda", "janela na esquerda")
         self._atalho("Janela à direita", (Key.cmd, Key.right), "janela para a direita", "janela na direita")
@@ -304,3 +317,117 @@ class Comandos:
         self._add("Rolando para baixo", lambda: self.mouse.scroll(0, -5), "desce", "descer", "desce a página")
         self._atalho("Topo da página", (Key.ctrl, Key.home), "topo da página", "vai para o topo")
         self._atalho("Fim da página", (Key.ctrl, Key.end), "fim da página", "vai para o fim")
+
+    # --- usados pela IA -----------------------------------------------------
+    def acoes_da_ia(self) -> list[str]:
+        """Nomes das ações prontas (as que confirmam ou apagam ficam de fora)."""
+        fora = {"Enter", "Tudo desligado", "Voz desligada", "Volume", "Mídia", "Apagar", "Apagar palavra"}
+        nomes = [t for t, _ in self.tabela.values()
+                 if t not in fora and not t.startswith(("Abrindo ", "Indo para "))]
+        return list(dict.fromkeys(nomes)) + ["Tocar ou pausar", "Próxima música", "Música anterior", "Mudo"]
+
+    def acao_da_ia(self, nome: str) -> str | None:
+        midia = {"Tocar ou pausar": "play_pause", "Próxima música": "proxima", "Música anterior": "anterior",
+                 "Mudo": "mudo"}
+        if nome in midia:
+            return self.midia.executar(midia[nome])
+        if nome not in self.acoes_da_ia():
+            return None
+        for texto, funcao in self.tabela.values():
+            if texto == nome:
+                return funcao() or texto
+        return None
+
+    def programa(self, falado: str) -> str | None:
+        """Acha o programa instalado pelo nome falado, com tolerância a erros."""
+        alvo = _sem_acento(falado).strip(" .!?")
+        for padrao, apelidos in APELIDOS.items():
+            if alvo in [_sem_acento(x) for x in apelidos + padrao.split("|")]:
+                nome = _achar_programa(padrao, self.programas)
+                if nome:
+                    return nome
+        if not alvo:
+            return None
+        nome = _achar_programa(alvo, self.programas)
+        if nome:
+            return nome
+        simples = {re.sub(r"[^a-z0-9 ]", "", _sem_acento(n)): n for n in self.programas}
+        curto = re.sub(r"[^a-z0-9 ]", "", alvo)
+        parecido = difflib.get_close_matches(curto, simples, 1, 0.85)
+        return simples[parecido[0]] if parecido else None
+
+    def _esperar_janela(self, antes, segundos=5.0):
+        """Espera a janela nova vir para a frente, para o próximo passo cair nela."""
+        fim = time.monotonic() + segundos
+        while time.monotonic() < fim:
+            if _user32.GetForegroundWindow() not in (antes, None, 0):
+                time.sleep(0.4)
+                return
+            time.sleep(0.1)
+
+    def abrir_por_nome(self, falado: str) -> str:
+        nome = self.programa(falado)
+        if not nome:
+            return f"Erro: não achei o programa {falado}"
+        antes = _user32.GetForegroundWindow()
+        self._abrir(nome)
+        self._esperar_janela(antes)
+        return f"Abri {nome}"
+
+    def _janelas_de(self, nome: str) -> list:
+        chave = _sem_acento(nome).removeprefix("google ").removeprefix("microsoft ")
+        return [h for h in self._janelas_abertas()
+                if chave == _sem_acento(self._exe(h)) or _sem_acento(self._titulo(h)).endswith(chave)]
+
+    def ir_por_nome(self, falado: str) -> str:
+        nome = self.programa(falado)
+        return self._ir_para(nome) if nome else f"Erro: não achei o programa {falado}"
+
+    def fechar_por_nome(self, falado: str) -> str:
+        nome = self.programa(falado)
+        janelas = self._janelas_de(nome) if nome else []
+        if not janelas:
+            return f"Erro: {nome or falado} não está aberto"
+        for h in janelas:
+            _user32.PostMessageW(h, WM_CLOSE, 0, 0)  # o programa ainda pergunta se há algo não salvo
+        return f"Fechei {nome}"
+
+    def abrir_endereco(self, url: str):
+        antes = _user32.GetForegroundWindow()
+        os.startfile(url)
+        self._esperar_janela(antes, 3.0)
+
+    def abrir_site(self, endereco: str) -> str:
+        endereco = endereco.strip()
+        url = endereco if re.match(r"https?://", endereco, re.I) else "https://" + endereco
+        if not re.fullmatch(r"https?://[\w-]+(\.[\w-]+)+(:\d+)?([/?#]\S*)?", url, re.I):
+            return f"Erro: endereço inválido: {endereco}"
+        self.abrir_endereco(url)
+        return f"Abri {endereco}"
+
+    def volume(self, v: float) -> str:
+        return f"Volume {self.midia.definir_volume(v):.0%}"
+
+    def digitar(self, texto: str) -> str:
+        texto = " ".join(texto.split())  # sem quebras de linha: elas apertariam Enter
+        self.teclado.type(texto)
+        return f"Digitei: {texto}"
+
+    @staticmethod
+    def ler_teclas(combinacao: str) -> tuple | None:
+        partes = [p.strip().lower() for p in combinacao.split("+")]
+        teclas = tuple(_TECLAS.get(p, p if len(p) == 1 else None) for p in partes)
+        if None in teclas or not teclas:
+            return None
+        if Key.cmd in teclas and set(teclas) & {"r", "x"}:
+            return None  # Executar e menu de administrador
+        return teclas
+
+    @staticmethod
+    def arriscado(teclas: tuple) -> bool:
+        return bool(_ARRISCADAS & {t for t in teclas if not isinstance(t, str)})
+
+    def apertar(self, teclas: tuple):
+        *segurar, ultima = teclas
+        with self.teclado.pressed(*segurar):
+            self.teclado.tap(ultima)

@@ -1,0 +1,215 @@
+"""Cérebro do assistente: uma IA local (Ollama) que entende o pedido e escolhe ações.
+
+A IA não executa nada sozinha: ela só pode pedir as ações da lista FERRAMENTAS,
+e as arriscadas (Enter, Delete...) esperam um "confirma".
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import logging
+import os
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+log = logging.getLogger("gestos")
+URL = "http://127.0.0.1:11434"
+MAX_RODADAS = 5
+_DIAS = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo"]
+
+INSTRUCOES = """Você é o assistente de voz que controla este computador com Windows. Responda sempre em português do Brasil.
+O pedido vem de reconhecimento de voz e pode ter pequenos erros: deduza a intenção.
+Regras:
+- Para agir no computador, use as ferramentas. Nunca diga que fez algo sem ter chamado a ferramenta.
+- Faça só o que foi pedido, nada a mais. Se o pedido tem várias partes, faça todas, na ordem.
+- Conte só o que a ferramenta respondeu, com o nome que ela respondeu; se for diferente do pedido, avise.
+- Apagar arquivo ou item selecionado: apertar_teclas com delete. Backspace só apaga letras.
+- Se a ferramenta informar erro, conte o erro; não invente sucesso.
+- Se não existe ferramenta para o pedido, diga que ainda não consegue fazer isso.
+- Perguntas de conhecimento: responda direto. Se depender de informação atual (notícias, clima, preços), use pesquisar.
+- Resposta final com no máximo 2 frases curtas, sem listas, sem emojis, sem markdown."""
+
+
+def _f(funcao, descricao, **props):
+    return {"type": "function", "function": {"name": funcao, "description": descricao, "parameters": {
+        "type": "object", "properties": props, "required": list(props)}}}
+
+
+def _t(descricao, **extra):
+    return {"type": "string", "description": descricao, **extra}
+
+
+def ferramentas(acoes: list[str]) -> list[dict]:
+    return [
+        _f("abrir_programa", "Abre um programa ou jogo instalado.", nome=_t("Nome do programa, ex.: Chrome")),
+        _f("ir_para_programa", "Traz para a frente a janela de um programa já aberto.", nome=_t("Nome do programa")),
+        _f("fechar_programa", "Fecha as janelas de um programa.", nome=_t("Nome do programa")),
+        _f("abrir_site", "Abre um site no navegador.", endereco=_t("Endereço, ex.: youtube.com")),
+        _f("pesquisar", "Pesquisa no navegador. Já abre o site sozinha: não chame abrir_site antes. Use youtube para vídeos.",
+           onde=_t("Onde pesquisar", enum=list(BUSCAS)), termo=_t("O que pesquisar")),
+        _f("definir_volume", "Põe o volume em um valor exato, de 0 a 100.", valor={"type": "integer"}),
+        _f("ajustar_volume", "Aumenta (positivo) ou diminui (negativo) o volume. Um pouco = 10.",
+           diferenca={"type": "integer"}),
+        _f("digitar_texto", "Digita um texto onde o cursor está. Não aperta Enter.", texto=_t("Texto a digitar")),
+        _f("apertar_teclas", "Aperta um atalho de teclado.", teclas=_t("Ex.: ctrl+c, alt+tab, f5, enter")),
+        _f("acao", "Executa uma ação pronta na janela atual, na mídia ou no mouse.",
+           nome=_t("Nome da ação", enum=acoes)),
+    ]
+
+
+BUSCAS = {"google": "https://www.google.com/search?q=", "youtube": "https://www.youtube.com/results?search_query=",
+          "maps": "https://www.google.com/maps/search/"}
+
+
+class SemIA(RuntimeError):
+    pass
+
+
+def _ollama_exe() -> str | None:
+    p = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")
+    return p if os.path.isfile(p) else None
+
+
+def _pedir(caminho: str, corpo: dict | None = None, espera: float = 60):
+    dados = None if corpo is None else json.dumps(corpo).encode()
+    req = urllib.request.Request(URL + caminho, dados, {"Content-Type": "application/json"})
+    # ProxyHandler vazio: o endereço é sempre este PC
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=espera) as r:
+        return json.loads(r.read())
+
+
+class Cerebro:
+    def __init__(self, cfg: dict, comandos, continuar=lambda: True, avisar=lambda texto: None):
+        self.cfg, self.comandos, self.continuar, self.avisar = cfg, comandos, continuar, avisar
+        self.ferramentas = ferramentas(comandos.acoes_da_ia())
+        self.historico: list[dict] = []
+        self.ultima = 0.0
+        self.pendente: tuple[str, object] | None = None  # ação esperando "confirma"
+
+    # --- Ollama -------------------------------------------------------------
+    def preparar(self) -> bool:
+        """Liga o Ollama se preciso e confere se o modelo existe."""
+        for tentativa in range(12):
+            try:
+                nomes = [m["name"] for m in _pedir("/api/tags", espera=3)["models"]]
+                return self.cfg["modelo_ia"] in nomes
+            except (OSError, urllib.error.URLError):
+                if tentativa == 0:
+                    exe = _ollama_exe()
+                    if not exe:
+                        return False
+                    subprocess.Popen([exe, "serve"], creationflags=subprocess.CREATE_NO_WINDOW,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(1)
+        return False
+
+    def carregar(self):
+        """Deixa o modelo pronto na placa, já com as instruções lidas (a primeira fala fica rápida)."""
+        self._conversar([{"role": "system", "content": INSTRUCOES}, {"role": "user", "content": "oi"}], 1, 300)  # num HD lento a 1ª carga demora
+
+    def descarregar(self):
+        try:
+            _pedir("/api/generate", {"model": self.cfg["modelo_ia"], "keep_alive": 0}, 10)
+        except OSError:
+            pass
+
+    def _conversar(self, mensagens, limite=300, espera=60):
+        try:
+            return _pedir("/api/chat", {
+                "model": self.cfg["modelo_ia"], "messages": mensagens, "tools": self.ferramentas,
+                "stream": False, "think": False, "keep_alive": "30m",
+                "options": {"num_ctx": 8192, "temperature": 0.1, "num_predict": limite}}, espera)["message"]
+        except (OSError, KeyError) as e:
+            raise SemIA(str(e)) from e
+
+    # --- pedido ---------------------------------------------------------------
+    def pedir(self, texto: str) -> str:
+        agora = time.monotonic()
+        if agora - self.ultima > 120:
+            self.historico = []  # conversa nova
+        d = datetime.datetime.now()
+        contexto = f"[{_DIAS[d.weekday()]}, {d:%d/%m/%Y}, {d:%H:%M}] "
+        novas = [{"role": "user", "content": contexto + texto}]
+        feitas: list[str] = []
+        resposta = ""
+        for _ in range(MAX_RODADAS):
+            m = self._conversar([{"role": "system", "content": INSTRUCOES}] + self.historico + novas)
+            novas.append(m)
+            chamadas = m.get("tool_calls") or []
+            if not chamadas:
+                resposta = (m.get("content") or "").strip()
+                break
+            for c in chamadas:
+                if not self.continuar():
+                    return "Cancelado"
+                nome, args = c["function"]["name"], c["function"].get("arguments") or {}
+                r = self._usar(nome, args)
+                if self.pendente:  # para tudo até o "confirma"
+                    self.historico, self.ultima = [], time.monotonic()
+                    return r
+                feitas.append(r)
+                self.avisar(r)
+                novas.append({"role": "tool", "tool_name": nome, "content": r})
+        self.historico = (self.historico + novas)[-16:]
+        while self.historico and self.historico[0]["role"] != "user":
+            self.historico.pop(0)
+        self.ultima = time.monotonic()
+        return resposta or "; ".join(feitas) or "Não entendi"
+
+    def anotar(self, pedido: str, resposta: str):
+        """Guarda um comando feito sem a IA, para "agora fecha ele" fazer sentido."""
+        if time.monotonic() - self.ultima > 120:
+            self.historico = []
+        self.historico = self.historico[-14:] + [{"role": "user", "content": pedido},
+                                                 {"role": "assistant", "content": resposta}]
+        while self.historico[0]["role"] != "user":
+            self.historico.pop(0)
+        self.ultima = time.monotonic()
+
+    def confirmar(self) -> str:
+        texto, funcao = self.pendente
+        self.pendente = None
+        funcao()
+        return texto
+
+    def _usar(self, nome: str, a: dict) -> str:
+        c = self.comandos
+        try:
+            if nome == "abrir_programa":
+                return c.abrir_por_nome(str(a["nome"]))
+            if nome == "ir_para_programa":
+                return c.ir_por_nome(str(a["nome"]))
+            if nome == "fechar_programa":
+                return c.fechar_por_nome(str(a["nome"]))
+            if nome == "abrir_site":
+                return c.abrir_site(str(a["endereco"]))
+            if nome == "pesquisar":
+                onde = a.get("onde") if a.get("onde") in BUSCAS else "google"
+                c.abrir_endereco(BUSCAS[onde] + urllib.parse.quote_plus(str(a["termo"])))
+                return f"Pesquisando {a['termo']} no {onde}"
+            if nome == "definir_volume":
+                return c.volume(int(a["valor"]) / 100)
+            if nome == "ajustar_volume":
+                return c.volume(c.midia.volume() + int(a["diferenca"]) / 100)
+            if nome == "digitar_texto":
+                return c.digitar(str(a["texto"]))
+            if nome == "apertar_teclas":
+                teclas = c.ler_teclas(str(a["teclas"]))
+                if teclas is None:
+                    return f"Erro: atalho inválido ou não permitido: {a['teclas']}"
+                if c.arriscado(teclas):
+                    self.pendente = (f"Apertei {a['teclas']}", lambda: c.apertar(teclas))
+                    return f'Vou apertar {a["teclas"]}. Diga "confirma" ou "cancela"'
+                c.apertar(teclas)
+                return f"Apertei {a['teclas']}"
+            if nome == "acao":
+                return c.acao_da_ia(str(a["nome"])) or f"Erro: ação desconhecida: {a['nome']}"
+            return f"Erro: ferramenta desconhecida: {nome}"
+        except (KeyError, ValueError, TypeError) as e:
+            return f"Erro: pedido incompleto para {nome} ({e})"
+        except Exception as e:
+            log.exception("erro na ferramenta %s", nome)
+            return f"Erro em {nome}: {e}"

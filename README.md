@@ -76,6 +76,21 @@ comando, tudo junto ("computador, abre o navegador"), ou só "computador", esper
 sinal e fale. Sem essa palavra nada é executado. O reconhecimento roda no seu PC: o
 áudio não é gravado nem enviado.
 
+### Assistente com IA local (opcional)
+
+Com placa NVIDIA de 10 GB ou mais, rode `instalar_ia.bat` (baixa uns 12 GB). A voz passa
+a usar o Whisper e uma IA que roda no seu PC, pelo Ollama, e entende frases livres:
+
+- "computador, abre o YouTube e procura uma receita de bolo"
+- "computador, abaixa um pouco o som e fecha o Discord"
+- "computador, abre o bloco de notas e escreve: comprar pão"
+- "computador, que horas são?"
+
+Quando a IA quer apertar Enter ou Delete, ela espera você dizer "confirma". Com um jogo
+em tela cheia, a IA sai da placa de vídeo e ficam só as frases prontas abaixo.
+
+### Frases prontas
+
 | Para | Diga |
 |---|---|
 | Programas | "abre o ..." ou "vai para o ...": navegador, calculadora, explorador, bloco de notas, configurações, fotos |

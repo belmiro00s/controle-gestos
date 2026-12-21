@@ -1,0 +1,4 @@
+# Assistente de voz com IA local (opcional; placa NVIDIA com 10 GB ou mais)
+faster-whisper==1.2.1
+nvidia-cublas-cu12==12.9.2.10
+nvidia-cudnn-cu12==9.29.0.40
