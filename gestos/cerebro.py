@@ -37,6 +37,15 @@ Regras:
 - Resposta final com no máximo 2 frases curtas, sem listas, sem emojis, sem markdown."""
 
 
+def limpar_ditado(texto: str) -> str:
+    """Tira "tipo,", "né", "hã" do que foi ditado e começa frases com maiúscula."""
+    t = re.sub(r"(?i)(^|[\s,])(?:h[ãa]|ahn?|hum+|né|tipo assim(?=,)|tipo(?=,)|sei lá(?=,))(?=[\s,.!?]|$)", r"\1", texto)
+    t = re.sub(r"\s+", " ", t)
+    t = re.sub(r"(?:\s*,)+", ",", t)
+    t = re.sub(r",\s*([.!?])", r"\1", t).strip(" ,")
+    return t[:1].upper() + t[1:] if len(t.split()) >= 3 else t
+
+
 def _f(funcao, descricao, **props):
     return {"type": "function", "function": {"name": funcao, "description": descricao, "parameters": {
         "type": "object", "properties": props, "required": list(props)}}}
@@ -213,7 +222,7 @@ class Cerebro:
             if nome == "ajustar_volume":
                 return c.volume(c.midia.volume() + int(a["diferenca"]) / 100)
             if nome == "digitar_texto":
-                return c.digitar(str(a["texto"]))
+                return c.digitar(limpar_ditado(str(a["texto"])))
             if nome == "apertar_teclas":
                 teclas = c.ler_teclas(str(a["teclas"]))
                 if teclas is None:

@@ -18,6 +18,7 @@ from ctypes import wintypes
 from pynput.keyboard import Controller as Teclado, Key
 from pynput.mouse import Button, Controller as Mouse
 
+from . import transferencia
 from .midia import ControleMidia
 
 log = logging.getLogger("gestos")
@@ -430,12 +431,21 @@ class Comandos:
 
     def digitar(self, texto: str) -> str:
         texto = " ".join(texto.split())  # sem quebras de linha: elas apertariam Enter
+        if len(texto) > 1:  # cola tudo de uma vez: digitando rápido, alguns programas perdem letras
+            copiado = transferencia.guardar()
+            if copiado is not None and transferencia.por_texto(texto):
+                try:
+                    self.apertar((Key.ctrl, "v"))
+                    time.sleep(0.8)  # o programa ainda vai ler
+                finally:
+                    transferencia.devolver(copiado)
+                return f"Digitei: {texto}"
         janela = _user32.GetForegroundWindow()
         for i, letra in enumerate(texto):
             if _user32.GetForegroundWindow() != janela:
                 return f"Erro: a janela mudou e parei de escrever. Só saiu: {texto[:i]}"
             self.teclado.type(letra)
-            time.sleep(0.02)  # rápido demais, o Bloco de Notas troca acentos por "!"
+            time.sleep(0.03)  # rápido demais, o Bloco de Notas troca acentos por "!"
         return f"Digitei: {texto}"
 
     @staticmethod
