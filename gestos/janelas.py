@@ -47,6 +47,9 @@ def definir_inicio_windows(ativo: bool):
 
 
 # --- Configurações -----------------------------------------------------------
+MIC_PADRAO = "Padrão do Windows"
+
+
 class JanelaConfig:
     aberta: "JanelaConfig | None" = None
 
@@ -122,7 +125,20 @@ class JanelaConfig:
         self._escala(gestos, "Confiança mínima", "confianca_midia", 0.5, 0.95, 2)
 
         voz = self._aba(nb, "Voz")
-        self._check(voz, "Controle por voz (usa o microfone padrão do Windows)", "voz")
+        self._check(voz, "Controle por voz", "voz")
+        linha = ttk.Frame(voz)
+        linha.pack(anchor="w", pady=3)
+        ttk.Label(linha, text="Microfone").pack(side="left")
+        try:
+            from .voz import microfones
+            nomes = list(microfones())
+        except Exception:  # voz não instalada ou sem áudio
+            nomes = []
+        atual = cfg["microfone"]
+        self.var_mic = tk.StringVar(value=atual or MIC_PADRAO)
+        ttk.Combobox(linha, textvariable=self.var_mic, state="readonly", width=44,
+                     values=[MIC_PADRAO] + nomes + ([atual] if atual and atual not in nomes else [])) \
+            .pack(side="left", padx=8)
         ttk.Label(voz, foreground="#666", justify="left", text=(
             'Diga "computador" e o comando, tudo junto ou esperando o sinal:\n\n'
             "•  abre o navegador, vai para a calculadora\n"
@@ -176,6 +192,7 @@ class JanelaConfig:
         for chave, var in self.vars_acoes.items():
             var.set(ACOES[config.PADRAO["acoes_midia"].get(chave, "nenhuma")])
         self.var_ponta.set(config.PADRAO["ponto_cursor"] == "ponta")
+        self.var_mic.set(MIC_PADRAO)
 
     def _salvar(self):
         for chave, var in self.vars.items():
@@ -186,6 +203,7 @@ class JanelaConfig:
             self.cfg["pinca_abre"] = round(self.cfg["pinca_fecha"] + 0.1, 2)
         self.cfg["pinca_congela"] = round(self.cfg["pinca_abre"] + 0.03, 2)
         self.cfg["acoes_midia"] = {k: self._acao_por_nome[v.get()] for k, v in self.vars_acoes.items()}
+        self.cfg["microfone"] = "" if self.var_mic.get() == MIC_PADRAO else self.var_mic.get()
         self.cfg["ponto_cursor"] = "ponta" if self.var_ponta.get() else "base"
         config.salvar(self.cfg)
         try:

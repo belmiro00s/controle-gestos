@@ -8,7 +8,7 @@ import numpy as np
 import sounddevice as sd
 
 from gestos import config
-from gestos.voz import TAXA, Voz, interpretar
+from gestos.voz import TAXA, Voz, interpretar, microfones
 
 
 class _Mudo:
@@ -27,7 +27,9 @@ if __name__ == "__main__":
     rec = voz.novo_reconhecedor()
     print('Fale por 60 s. Ex.: "computador", "computador abre o navegador", "computador volume trinta"', flush=True)
     fim, pico = time.time() + 60, 0
-    with sd.RawInputStream(samplerate=TAXA, blocksize=TAXA // 10, dtype="int16", channels=1) as mic:
+    numero = microfones().get(voz.cfg["microfone"])
+    print("Microfone:", voz.cfg["microfone"] if numero is not None else "padrão do Windows", flush=True)
+    with sd.RawInputStream(device=numero, samplerate=TAXA, blocksize=TAXA // 10, dtype="int16", channels=1) as mic:
         while time.time() < fim:
             dados = bytes(mic.read(TAXA // 10)[0])
             pico = max(pico, int(np.abs(np.frombuffer(dados, "int16").astype(int)).max()))

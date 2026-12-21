@@ -21,6 +21,15 @@ CONFIANCA = 0.7        # mínima da palavra de ativação
 ESPERA_COMANDO_S = 6.0  # depois de "computador" sozinho
 
 
+def microfones() -> dict[str, int]:
+    """Nome -> número. Só DirectSound: tem o nome completo e converte a taxa sozinho."""
+    import sounddevice as sd
+    apis = sd.query_hostapis()
+    return {d["name"]: i for i, d in enumerate(sd.query_devices())
+            if d["max_input_channels"] and apis[d["hostapi"]]["name"] == "Windows DirectSound"
+            and i != min(apis[d["hostapi"]]["devices"])}  # o primeiro é só um atalho para o padrão
+
+
 def interpretar(resultado: dict, armado: bool) -> tuple[str, str]:
     """Resultado do Vosk -> ("nada" | "ativou" | "comando", frase).
 
@@ -129,9 +138,16 @@ class Voz(threading.Thread):
         sd._terminate()  # reabre a lista de microfones (pode ter plugado outro)
         sd._initialize()
         rec = self.novo_reconhecedor()
-        with sd.RawInputStream(samplerate=TAXA, blocksize=TAXA // 10, dtype="int16", channels=1, callback=chegou):
-            self.aviso.mostrar_voz("", 'Ouvindo. Diga "computador" e o comando', 4)
-            while self._ativa():
+        escolhido = self.cfg["microfone"]
+        numero = microfones().get(escolhido) if escolhido else None
+        inicio = 'Ouvindo. Diga "computador" e o comando'
+        if escolhido and numero is None:
+            log.warning("microfone escolhido não encontrado; usando o padrão")
+            inicio = f"{escolhido} não encontrado. Usando o microfone padrão"
+        with sd.RawInputStream(device=numero, samplerate=TAXA, blocksize=TAXA // 10, dtype="int16", channels=1, callback=chegou):
+            log.info("ouvindo: %s", escolhido if numero is not None else "microfone padrão")
+            self.aviso.mostrar_voz("", inicio, 4)
+            while self._ativa() and self.cfg["microfone"] == escolhido:
                 try:
                     bloco = audio.get(timeout=2)
                 except queue.Empty:

@@ -88,7 +88,7 @@ sinal e fale. Sem essa palavra nada é executado. O reconhecimento roda no seu P
 | Mouse | clica, clique duplo, clique direito, sobe, desce, topo da página, fim da página |
 | Desligar | para de ouvir (só a voz), desliga tudo (igual a Ctrl+Alt+G) |
 
-Um headset ajuda bastante. Para ver o que o app entende, sem executar nada:
+O microfone é escolhido em Configurações → Voz. Um headset ajuda bastante. Para ver o que o app entende, sem executar nada:
 `.venv\Scripts\python.exe diagnostico_voz.py`
 
 ## Segurança
