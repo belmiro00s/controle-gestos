@@ -125,6 +125,8 @@ class Comandos:
         self.teclado, self.mouse = Teclado(), Mouse()
         self.midia = ControleMidia(cfg["passo_volume"])
         self.programas = programas
+        self.pendente: tuple[str, object] | None = None  # ação esperando "confirma"
+        self.tela = None  # clique por voz (gestos/tela.py)
         self.tabela: dict[str, tuple[str, object]] = {}
         self._programas()
         self._janelas()
@@ -177,9 +179,14 @@ class Comandos:
             if chave in _sem_acento(self._titulo(h)) or chave == _sem_acento(self._exe(h)):
                 if _user32.IsIconic(h):
                     _user32.ShowWindow(h, SW_RESTORE)
-                self.teclado.tap(Key.alt)  # o Windows só deixa trocar o foco depois de uma tecla
-                _user32.SetForegroundWindow(h)
-                return f"Indo para {nome}"
+                for _ in range(3):
+                    if _user32.GetForegroundWindow() != h:
+                        self.teclado.tap(Key.alt)  # o Windows só deixa trocar o foco depois de uma tecla
+                        _user32.SetForegroundWindow(h)
+                        time.sleep(0.2)
+                    if _user32.GetForegroundWindow() == h:
+                        return f"{nome} está na frente"
+                return f"Não consegui trazer {nome} para a frente"
         self._abrir(nome)
         return f"Abrindo {nome}"
 
@@ -312,11 +319,17 @@ class Comandos:
     def _mouse(self):
         self._add("Clique", lambda: self.mouse.click(Button.left), "clica", "clicar", "clique")
         self._add("Clique duplo", lambda: self.mouse.click(Button.left, 2), "clique duplo", "clica duas vezes")
-        self._add("Clique direito", lambda: self.mouse.click(Button.right), "clique direito", "botão direito")
+        self._add("Clique direito", lambda: self.mouse.click(Button.right), "clique direito", "botão direito",
+                  "clica com o direito", "clica com o botão direito")
         self._add("Rolando para cima", lambda: self.mouse.scroll(0, 5), "sobe", "subir", "sobe a página")
         self._add("Rolando para baixo", lambda: self.mouse.scroll(0, -5), "desce", "descer", "desce a página")
         self._atalho("Topo da página", (Key.ctrl, Key.home), "topo da página", "vai para o topo")
         self._atalho("Fim da página", (Key.ctrl, Key.end), "fim da página", "vai para o fim")
+
+    def confirmar(self) -> str:
+        texto, funcao = self.pendente
+        self.pendente = None
+        return funcao() or texto
 
     # --- usados pela IA -----------------------------------------------------
     def acoes_da_ia(self) -> list[str]:
@@ -362,8 +375,9 @@ class Comandos:
         while time.monotonic() < fim:
             if _user32.GetForegroundWindow() not in (antes, None, 0):
                 time.sleep(0.4)
-                return
+                return True
             time.sleep(0.1)
+        return False
 
     def abrir_por_nome(self, falado: str) -> str:
         nome = self.programa(falado)
@@ -371,8 +385,9 @@ class Comandos:
             return f"Erro: não achei o programa {falado}"
         antes = _user32.GetForegroundWindow()
         self._abrir(nome)
-        self._esperar_janela(antes)
-        return f"Abri {nome}"
+        if self._esperar_janela(antes):
+            return f"Abri {nome}"
+        return f"Mandei abrir {nome}, mas a janela ainda não apareceu"
 
     def _janelas_de(self, nome: str) -> list:
         chave = _sem_acento(nome).removeprefix("google ").removeprefix("microsoft ")
@@ -390,7 +405,11 @@ class Comandos:
             return f"Erro: {nome or falado} não está aberto"
         for h in janelas:
             _user32.PostMessageW(h, WM_CLOSE, 0, 0)  # o programa ainda pergunta se há algo não salvo
-        return f"Fechei {nome}"
+        for _ in range(15):
+            time.sleep(0.2)
+            if not self._janelas_de(nome):
+                return f"Fechei {nome}"
+        return f"Erro: pedi para fechar {nome}, mas ele continua aberto. Pode estar perguntando algo na tela"
 
     def abrir_endereco(self, url: str):
         antes = _user32.GetForegroundWindow()

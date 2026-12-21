@@ -146,6 +146,9 @@ class Voz(threading.Thread):
         self.whisper = ouvido.Whisper()
         self.cerebro = Cerebro(self.cfg, self.comandos, self._ativa,
                                lambda texto: self.aviso.mostrar_voz("", texto, 6))
+        if self.comandos.tela is None:
+            from .tela import Tela
+            self.comandos.tela = Tela(self.aviso, self.comandos)
         if self.cerebro.preparar():
             self.cerebro.carregar()
         else:
@@ -175,8 +178,11 @@ class Voz(threading.Thread):
             return
         pedido = ouvido.separar_ativacao(texto)
         if pedido is None:
+            tela = self.comandos.tela
             if agora >= self._armado_ate:
-                return
+                # Com números na tela, "sete" vale sem "computador"; conversa comum é ignorada
+                if not (tela and tela.modo and tela.e_escolha(texto)):
+                    return
             pedido = texto
         if not ouvido.simplificar(pedido):
             self._armar(agora)
@@ -189,7 +195,7 @@ class Voz(threading.Thread):
             # O microfone é ignorado enquanto fala (o que chegar é descartado em _ouvir)
             self.fala.falar(resposta, self.cfg["volume_fala"], self._ativa)
             time.sleep(0.3)  # eco do fim da fala
-        if self.cerebro and self.cerebro.pendente:
+        if self.comandos.pendente:
             self._armado_ate = time.monotonic() + 15
         elif resposta.rstrip().endswith("?"):  # perguntou algo: a resposta não precisa de "computador"
             self._armado_ate = time.monotonic() + 10
@@ -197,12 +203,17 @@ class Voz(threading.Thread):
     def atender(self, pedido: str) -> str:
         simples = ouvido.simplificar(pedido)
         self._em_silencio = False
-        if self.cerebro and self.cerebro.pendente:
+        if self.comandos.pendente:
             if simples in ("confirma", "confirmo", "sim", "pode", "confirmar"):
-                return self.cerebro.confirmar()
-            self.cerebro.pendente = None
+                return self.comandos.confirmar()
+            self.comandos.pendente = None
             if simples in ("cancela", "cancelar", "nao", "deixa"):
                 return "Cancelado"
+        if self.comandos.tela:
+            resposta = self.comandos.tela.atender(pedido)
+            if resposta is not None:
+                self._em_silencio = resposta.startswith(("Cliquei", "Pronto", "Aproximei"))
+                return resposta
         if simples in self._rapidas:  # frase pronta: na hora, sem a IA
             resposta = self.comandos.executar(self._rapidas[simples])
             if self.cerebro:
@@ -295,6 +306,8 @@ class Voz(threading.Thread):
                     if self._quer_ia() != com_ia:
                         return  # entrou ou saiu de um jogo: troca de motor
                 if com_ia:
+                    if self.comandos.tela:
+                        self.comandos.tela.conferir_prazo()
                     antes = falas.falando
                     fala = falas.bloco(bloco)
                     if falas.falando and not antes and time.monotonic() < self._armado_ate:

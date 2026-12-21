@@ -57,6 +57,8 @@ def ferramentas(acoes: list[str]) -> list[dict]:
            diferenca={"type": "integer"}),
         _f("digitar_texto", "Digita um texto onde o cursor está. Não aperta Enter.", texto=_t("Texto a digitar")),
         _f("apertar_teclas", "Aperta um atalho de teclado.", teclas=_t("Ex.: ctrl+c, alt+tab, f5, enter")),
+        _f("clicar_em", "Clica em um botão, link, aba, menu ou campo visível na janela da frente.",
+           nome=_t("Texto do item, como aparece na tela"), tipo=_t("Tipo", enum=["simples", "duplo", "direito"])),
         _f("acao", "Executa uma ação pronta na janela atual, na mídia ou no mouse.",
            nome=_t("Nome da ação", enum=acoes)),
     ]
@@ -95,13 +97,16 @@ def _pedir(caminho: str, corpo: dict | None = None, espera: float = 60):
         return json.loads(r.read())
 
 
+def _escolhendo_na_tela(comandos) -> bool:
+    return comandos.tela is not None and comandos.tela.modo is not None
+
+
 class Cerebro:
     def __init__(self, cfg: dict, comandos, continuar=lambda: True, avisar=lambda texto: None):
         self.cfg, self.comandos, self.continuar, self.avisar = cfg, comandos, continuar, avisar
         self.ferramentas = ferramentas(comandos.acoes_da_ia())
         self.historico: list[dict] = []
         self.ultima = 0.0
-        self.pendente: tuple[str, object] | None = None  # ação esperando "confirma"
 
     # --- Ollama -------------------------------------------------------------
     def preparar(self) -> bool:
@@ -161,8 +166,11 @@ class Cerebro:
                     return "Cancelado"
                 nome, args = c["function"]["name"], c["function"].get("arguments") or {}
                 r = self._usar(nome, args)
-                if self.pendente:  # para tudo até o "confirma"
+                if self.comandos.pendente:  # para tudo até o "confirma"
                     self.historico, self.ultima = [], time.monotonic()
+                    return r
+                if _escolhendo_na_tela(self.comandos):  # números na tela: agora é a vez da pessoa
+                    self.ultima = time.monotonic()
                     return r
                 feitas.append(r)
                 self.avisar(r)
@@ -182,12 +190,6 @@ class Cerebro:
         while self.historico[0]["role"] != "user":
             self.historico.pop(0)
         self.ultima = time.monotonic()
-
-    def confirmar(self) -> str:
-        texto, funcao = self.pendente
-        self.pendente = None
-        funcao()
-        return texto
 
     def _usar(self, nome: str, a: dict) -> str:
         c = self.comandos
@@ -215,10 +217,15 @@ class Cerebro:
                 if teclas is None:
                     return f"Erro: atalho inválido ou não permitido: {a['teclas']}"
                 if c.arriscado(teclas):
-                    self.pendente = (f"Apertei {a['teclas']}", lambda: c.apertar(teclas))
+                    self.comandos.pendente = (f"Apertei {a['teclas']}", lambda: c.apertar(teclas))
                     return f'Vou apertar {a["teclas"]}. Diga "confirma" ou "cancela"'
                 c.apertar(teclas)
                 return f"Apertei {a['teclas']}"
+            if nome == "clicar_em":
+                if c.tela is None:
+                    return "Erro: clique na tela indisponível"
+                r = c.tela.clicar_em(str(a["nome"]), a.get("tipo") if a.get("tipo") in ("duplo", "direito") else "simples")
+                return r if r.startswith(("Cliquei", "Vou", "Achei")) else "Erro: " + r
             if nome == "acao":
                 return c.acao_da_ia(str(a["nome"])) or f"Erro: ação desconhecida: {a['nome']}"
             return f"Erro: ferramenta desconhecida: {nome}"

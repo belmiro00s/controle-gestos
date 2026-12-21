@@ -92,6 +92,20 @@ como "pausa", só aparece o aviso.
 Quando a IA quer apertar Enter ou Delete, ela espera você dizer "confirma". Com um jogo
 em tela cheia, a IA sai da placa de vídeo e ficam só as frases prontas abaixo.
 
+### Clicar por voz (com o assistente)
+
+| Diga | O que faz |
+|---|---|
+| "clica em Salvar" | Clica no botão, link, aba ou campo com esse nome na janela da frente |
+| "clique duplo em ...", "clique direito em ..." | O mesmo, com outro clique |
+| "mostra os números", depois "sete" | Numera tudo que é clicável e clica no escolhido |
+| "mostra a grade", depois "cinco", "clica" | Divide a tela em 9 e vai aproximando: para jogos e programas que não informam os botões |
+| "esconde" | Tira os números ou a grade (somem sozinhos em 30 s) |
+
+Com os números na tela não precisa dizer "computador" antes. Botões como Enviar, Excluir
+e Comprar esperam um "confirma" (a grade não sabe o que há embaixo, então clica direto).
+O app lê só nome e posição dos itens: não fotografa a tela.
+
 ### Frases prontas
 
 | Para | Diga |

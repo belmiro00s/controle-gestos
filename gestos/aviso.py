@@ -25,6 +25,7 @@ class Aviso:
         self._fila: queue.Queue = queue.Queue()
         self._ultimo = None
         self._voz_ate = 0.0
+        self.ao_fechar: list = []  # limpezas que precisam rodar na thread do Tk
         self._sumir_ms = int(sumir_inativo_s * 1000)
         self._pronto = threading.Event()
         self.root: tk.Tk | None = None
@@ -85,6 +86,8 @@ class Aviso:
         root.mainloop()
         # Os objetos do Tk precisam morrer nesta thread (senão o Tcl reclama ao sair)
         self.root = self._ponto = self._modo = self._detalhe = self._quadro = None
+        for limpar in self.ao_fechar:
+            limpar()
         del root, quadro, linha
         import gc
         gc.collect()
