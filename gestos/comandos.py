@@ -119,6 +119,9 @@ _TECLAS = {"ctrl": Key.ctrl, "control": Key.ctrl, "alt": Key.alt, "shift": Key.s
 _ARRISCADAS = {Key.enter, Key.delete}
 
 
+# Pedidos em que é normal alguma palavra sumir do texto
+_MUDA_PALAVRAS = re.compile(r"resum|encurt|troc|mud|corrig|substitu|traduz|melhor|refa[zc]|reescrev|ultim|primeir|segund|"
+                            r"terceir|repetid|duplicad|metade")
 _TERMINAIS = {"windowsterminal", "cmd", "powershell", "pwsh", "conhost", "openconsole", "mintty", "wsl", "ubuntu",
               "alacritty", "wezterm-gui", "putty", "code", "cursor"}  # os dois últimos têm terminal dentro
 
@@ -439,6 +442,8 @@ class Comandos:
     def acrescentar(self, texto: str) -> str:
         vezes = self._escrito[1] if self._escrito[0] == _user32.GetForegroundWindow() else 0
         antes, tirados = self._texto if vezes else "", self._tirados if vezes else set()
+        if "\n" in antes:  # item de lista
+            texto = texto[:1].upper() + texto[1:]
         r = self.digitar("\n" + texto)
         self._tirados = tirados - {_sem_acento(l.strip(" -•*.,")) for l in texto.splitlines()}
         self._escrito = (self._escrito[0], vezes + 1, self._escrito[2])
@@ -458,6 +463,13 @@ class Comandos:
         recente = vezes and janela == _user32.GetForegroundWindow() and time.monotonic() - quando < 300
         return self._texto[:3000] if recente else ""
 
+    def ordenar(self) -> bool:
+        linhas = [l for l in self.nota_atual().splitlines() if l.strip()]
+        if len(linhas) < 2 or len(self._texto) > 3000:
+            return False
+        linhas = [l[:1].upper() + l[1:] for l in linhas]
+        return self.reescrever("\n".join(sorted(linhas, key=_sem_acento))).startswith("Reescrevi")
+
     def reescrever(self, texto: str, pedido: str = "") -> str:
         """Desfaz o que ele mesmo escreveu por último nesta janela e escreve o texto novo."""
         janela, vezes, quando = self._escrito
@@ -469,6 +481,14 @@ class Comandos:
         falado = _sem_acento(pedido)
         linhas = [l for l in texto.splitlines() if item(l) not in self._tirados or item(l) in falado]
         texto = "\n".join(linhas)
+        # Nada pode sumir sem a pessoa pedir (a IA às vezes corta a lista no meio)
+        if not _MUDA_PALAVRAS.search(falado):
+            def palavras(t):
+                return set(re.findall(r"\w{3,}", _sem_acento(t)))
+            sumiu = palavras(self._texto) - palavras(texto) - palavras(falado)
+            if sumiu:
+                return ("Erro: não mexi no texto, porque a versão nova perdeu: " + ", ".join(sorted(sumiu)) +
+                        ". Chame reescrever_texto de novo com o texto completo, sem reticências:\n" + self._texto)
         novas, velhas = {item(l) for l in linhas}, {item(l) for l in self._texto.splitlines()}
         if len(velhas) > 1:
             self._tirados = (self._tirados | (velhas - novas)) - novas - {""}

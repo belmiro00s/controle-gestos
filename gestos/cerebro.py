@@ -177,6 +177,12 @@ class Cerebro:
     # --- pedido ---------------------------------------------------------------
     def pedir(self, texto: str) -> str:
         self._pedido = texto
+        # Só ordenar: o código faz sem errar (a IA cortava a lista no meio)
+        if re.fullmatch(r"(?i)\W*(?:(?:agora|e|coloca|coloque|p[õo]e|bota|deixa|organiza|ordena|arruma|isso|tudo|a|as|os|"
+                        r"lista|itens|em|na|por|de|essa|pra mim|por favor)\W+)*(?:ordem )?alfab[ée]tica\W*(?:por favor)?\W*", texto):
+            if self.comandos.ordenar():
+                self.anotar(texto, "Coloquei a lista em ordem alfabética")
+                return "Coloquei a lista em ordem alfabética"
         agora = time.monotonic()
         if agora - self.ultima > 120:
             self.historico = []  # conversa nova
@@ -213,6 +219,8 @@ class Cerebro:
         while self.historico and self.historico[0]["role"] != "user":
             self.historico.pop(0)
         self.ultima = time.monotonic()
+        if not resposta and feitas and feitas[-1].startswith("Erro: não mexi no texto"):
+            return "Não consegui reorganizar o texto, então deixei como estava"
         return resposta or "; ".join(feitas) or "Não entendi"
 
     def anotar(self, pedido: str, resposta: str):
