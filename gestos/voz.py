@@ -81,6 +81,7 @@ class Voz(threading.Thread):
         self._audio: queue.Queue = queue.Queue()
         self._sobra: collections.deque = collections.deque()  # áudio da interrupção, para reouvir inteiro
         self._interrompido = False
+        self._nivel_voz = 1200.0  # volume da voz da pessoa neste microfone (vai aprendendo)
         self._meio = None  # (áudio, prazo) de uma frase que ficou pela metade
         self._em_silencio = False
         self._evitar_ate = 0.0  # até quando não usar o microfone escolhido (falhou)
@@ -216,6 +217,7 @@ class Voz(threading.Thread):
             self.aviso.mostrar_voz(f'"{pedido}"', "Pode continuar...", ESPERA_RESTO_S)
             return
         self._armado_ate = 0.0
+        self._nivel_voz += 0.3 * (float(np.percentile(eco.niveis(audio * 32768.0), 75)) - self._nivel_voz)
         self.aviso.mostrar_voz(f'"{pedido}"', "...", 20)
         resposta = self.atender(pedido)
         self.aviso.mostrar_voz(f'"{pedido}"', resposta, min(12.0, 4 + len(resposta) / 18))
@@ -304,14 +306,13 @@ class Voz(threading.Thread):
         mic = np.frombuffer(b"".join(ultimos), np.int16)
         return eco.limpar(mic, self.fala.ultimos((len(mic) + eco.ATRASO_MAX) / TAXA))
 
-    @staticmethod
-    def _da_pessoa(limpo, ultimos):
+    def _da_pessoa(self, limpo, ultimos):
         """Quais blocos de 0,1 s têm som que não é eco nem o ruído do quarto."""
         sobra = eco.niveis(limpo)
         bruto = eco.niveis(np.frombuffer(b"".join(ultimos), np.int16).astype(np.float64))
         com_som = sobra[bruto > 1]
         piso = float(np.percentile(com_som, 15)) if len(com_som) else 0.0
-        return (sobra > max(60.0, 2.0 * piso)) & (sobra > 0.45 * bruto)
+        return (sobra > max(min(600.0, max(150.0, 0.25 * self._nivel_voz)), 2.0 * piso)) & (sobra > 0.45 * bruto)
 
     def atender(self, pedido: str) -> str:
         simples = ouvido.simplificar(pedido)

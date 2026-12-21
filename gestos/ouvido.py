@@ -155,6 +155,8 @@ def eh_da_pessoa(texto: str, resposta: str, forte: bool) -> bool:
     if "computador" in ditas and "computador" not in dita:
         return True
     iguais = sum(b.size for b in difflib.SequenceMatcher(None, ditas, dita, False).get_matching_blocks())
+    if _PARAR.fullmatch(" ".join(ditas)) and not set(ditas) & set(dita):
+        return True
     if not forte:  # som fraco: resto de eco sai com palavras trocadas, mas letras parecidas
         frase = " ".join(ditas)
         if any(difflib.SequenceMatcher(None, frase, " ".join(dita[i:i + len(ditas)])).ratio() >= 0.5
